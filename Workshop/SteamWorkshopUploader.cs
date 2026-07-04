@@ -102,10 +102,11 @@ internal static class SteamWorkshopUploader
         if (plan.WillUploadContent)
         {
             Touch(SteamUGC.SetItemContent(handle, plan.StagingPath), "content", "content");
-            Touch(
-                SteamUGC.SetRequiredGameVersions(handle, metadata.MinBranch ?? "", metadata.MaxBranch ?? ""),
-                "game versions",
-                "gameVersions");
+            if (ShouldUpdateGameVersions(metadata))
+                Touch(
+                    SteamUGC.SetRequiredGameVersions(handle, metadata.MinBranch ?? "", metadata.MaxBranch ?? ""),
+                    "game versions",
+                    "gameVersions");
             contentSubmitted = true;
         }
 
@@ -414,6 +415,13 @@ internal static class SteamWorkshopUploader
         if (!ok)
             throw new InvalidOperationException($"Steam rejected {field} update.");
         return true;
+    }
+
+    private static bool ShouldUpdateGameVersions(WorkshopMetadata metadata)
+    {
+        return metadata.Update.GameVersions &&
+               (!string.IsNullOrWhiteSpace(metadata.MinBranch) ||
+                !string.IsNullOrWhiteSpace(metadata.MaxBranch));
     }
 
     private static ERemoteStoragePublishedFileVisibility ParseVisibility(string visibility)

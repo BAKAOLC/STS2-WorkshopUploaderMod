@@ -2177,6 +2177,13 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         }
 
         target.Texture = null;
+        if (Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase) && !IsPngFile(path))
+        {
+            Main.Logger.Warn($"[Audit] Preview image is named as PNG but has different file contents: {path}");
+            target.QueueRedraw();
+            return;
+        }
+
         var image = Image.LoadFromFile(path);
         target.Texture = image == null ? null : ImageTexture.CreateFromImage(image);
         target.QueueRedraw();
@@ -2207,7 +2214,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             {
                 var target = WorkshopPaths.PreviewFile(_selected.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(source, target, true);
+                SavePreviewAsPng(source, target);
                 RefreshPreviewTexture(target);
                 _previewStatus.Text = target;
                 SaveDraftAndRefreshChangedSlots("preview");
@@ -2219,6 +2226,32 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         };
         dialog.Canceled += dialog.QueueFree;
         dialog.PopupCentered(new Vector2I(900, 620));
+    }
+
+    private static void SavePreviewAsPng(string source, string target)
+    {
+        var image = Image.LoadFromFile(source);
+        if (image == null || image.IsEmpty())
+            throw new InvalidOperationException($"Failed to load preview image: {source}");
+
+        var error = image.SavePng(target);
+        if (error != Error.Ok)
+            throw new InvalidOperationException($"Failed to save preview image '{target}': {error}");
+    }
+
+    private static bool IsPngFile(string path)
+    {
+        Span<byte> header = stackalloc byte[8];
+        using var stream = File.OpenRead(path);
+        return stream.Read(header) == header.Length &&
+               header[0] == 0x89 &&
+               header[1] == 0x50 &&
+               header[2] == 0x4E &&
+               header[3] == 0x47 &&
+               header[4] == 0x0D &&
+               header[5] == 0x0A &&
+               header[6] == 0x1A &&
+               header[7] == 0x0A;
     }
 
     private void OpenAdditionalPreviewPopup()
