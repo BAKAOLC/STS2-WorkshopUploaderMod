@@ -12,6 +12,11 @@ internal sealed class WorkshopUploadPlan
     public string? StagingPath { get; init; }
     public bool HasWorkshopItem => Metadata.WorkshopItemId != null || State.WorkshopItemId != null;
 
+    public bool WillUploadContent => Mode == WorkshopUploadMode.Full &&
+                                     Metadata.Update.Content &&
+                                     (Metadata.Update.ForceContent || Changed("content")) &&
+                                     StagingPath != null;
+
     public bool Changed(string key)
     {
         return ChangedKeys.Contains(key);

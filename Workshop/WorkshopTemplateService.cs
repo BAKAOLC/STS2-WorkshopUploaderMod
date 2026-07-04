@@ -17,6 +17,8 @@ internal static class WorkshopTemplateService
             WorkshopJson.Write(metadataPath, metadata);
         }
 
+        metadata.MarkdownConversion = MarkdownConversionOptions.Normalize(metadata.MarkdownConversion);
+
         EnsureTextFile(WorkshopPaths.TitleFile(mod.Path), metadata.Title ?? mod.Name);
         EnsureTextFile(WorkshopPaths.DescriptionMarkdownFile(mod.Path), LoadManifestDescription(mod.Path));
         EnsureTextFile(WorkshopPaths.ChangeNoteMarkdownFile(mod.Path), string.Empty);
@@ -28,6 +30,7 @@ internal static class WorkshopTemplateService
     public static WorkshopMetadata LoadEffectiveMetadata(LocalModInfo mod)
     {
         var metadata = EnsureTemplate(mod);
+        var conversion = metadata.MarkdownConversion;
 
         var title = ReadOptional(WorkshopPaths.TitleFile(mod.Path));
         if (!string.IsNullOrWhiteSpace(title))
@@ -35,13 +38,13 @@ internal static class WorkshopTemplateService
 
         var description = ReadOptional(WorkshopPaths.DescriptionMarkdownFile(mod.Path));
         if (!string.IsNullOrWhiteSpace(description))
-            metadata.Description = MarkdownToSteamBbCode.Convert(description);
+            metadata.Description = MarkdownToSteamBbCode.Convert(description, conversion);
 
         var changeNote = ReadOptional(WorkshopPaths.ChangeNoteMarkdownFile(mod.Path));
         if (!string.IsNullOrWhiteSpace(changeNote))
-            metadata.ChangeNote = MarkdownToSteamBbCode.Convert(changeNote);
+            metadata.ChangeNote = MarkdownToSteamBbCode.Convert(changeNote, conversion);
 
-        foreach (var entry in LoadLocalized(mod.Path))
+        foreach (var entry in LoadLocalized(mod.Path, conversion))
             metadata.Localized[entry.Key] = entry.Value;
 
         return metadata;
@@ -76,7 +79,9 @@ internal static class WorkshopTemplateService
         };
     }
 
-    private static Dictionary<string, LocalizedWorkshopText> LoadLocalized(string modPath)
+    private static Dictionary<string, LocalizedWorkshopText> LoadLocalized(
+        string modPath,
+        MarkdownConversionOptions options)
     {
         var result = new Dictionary<string, LocalizedWorkshopText>(StringComparer.OrdinalIgnoreCase);
         var root = WorkshopPaths.LocalizedDirectory(modPath);
@@ -96,7 +101,7 @@ internal static class WorkshopTemplateService
                 Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
                 Description = string.IsNullOrWhiteSpace(descriptionMarkdown)
                     ? null
-                    : MarkdownToSteamBbCode.Convert(descriptionMarkdown)
+                    : MarkdownToSteamBbCode.Convert(descriptionMarkdown, options)
             };
         }
 

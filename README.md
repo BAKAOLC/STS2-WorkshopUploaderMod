@@ -14,11 +14,51 @@ Core features:
 - Bind or unbind a local mod to a Steam Workshop item.
 - Create uploads for new Workshop items.
 - Upload metadata only, or upload content and metadata together.
-- Edit title, description, tags, visibility, dependencies, main and additional preview images, game version requirements, and changelog.
+- Edit title, description, tags, visibility, dependencies, main and additional preview images, game version
+  requirements, and changelog.
 - Manage localized title and description files.
 - Convert Markdown descriptions and changelogs to Steam BBCode.
 - Compare local metadata and package file state against the stored upload baseline.
 - Check Steam Workshop legal agreement status before uploading.
+
+## Game Version Range
+
+Workshop item versions can be limited to Steam beta branches. New local records default to all game versions, matching
+Steam's behavior when both branch boundaries are empty. The editor can enumerate the game's Steam beta branches when
+Steam is initialized. Choose the earliest and latest supported versions from dropdowns; leave either side as `Any` to
+keep that side of the range open. The version range is submitted only together with a content upload.
+
+## Markdown Conversion
+
+Workshop descriptions and changelogs are edited as Markdown and converted to Steam BBCode when metadata is saved or
+uploaded. The editor stores conversion preferences per local mod record:
+
+- Block spacing can be compact, or preserve a blank line between rendered blocks.
+- Soft Markdown line breaks can be rendered as Steam line breaks, or collapsed to spaces.
+- Inline code is rendered as `[noparse]...[/noparse]` by default. The legacy `[code]...[/code]` behavior remains
+  available as a compatibility option.
+- Horizontal rules render as `[hr][/hr]`, and Markdown headings above level 3 render as bold text because Steam only
+  supports `h1`, `h2`, and `h3`.
+
+Steam BBCode that does not have a Markdown equivalent can be written with `bbcode-` HTML tags when the HTML bridge is
+enabled:
+
+```markdown
+Inline <bbcode-u>underlined text</bbcode-u>.
+
+<bbcode-previewyoutube bbcode="tax4e4hBBZc;leftthumb"></bbcode-previewyoutube>
+
+<bbcode-spoiler>
+
+## Spoiler heading
+
+**Spoiler body**
+
+</bbcode-spoiler>
+```
+
+These tags are converted to the corresponding Steam BBCode tags, for example `[u]...[/u]`,
+`[previewyoutube=tax4e4hBBZc;leftthumb][/previewyoutube]`, and `[spoiler]...[/spoiler]`.
 
 ## Requirements
 

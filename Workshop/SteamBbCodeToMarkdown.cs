@@ -11,9 +11,13 @@ internal static class SteamBbCodeToMarkdown
         "u",
         "strike",
         "code",
+        "noparse",
         "quote",
         "url",
         "img",
+        "hr",
+        "spoiler",
+        "previewyoutube",
         "h1",
         "h2",
         "h3",
@@ -28,13 +32,14 @@ internal static class SteamBbCodeToMarkdown
         "td"
     };
 
-    public static string Convert(string bbcode)
+    public static string Convert(string bbcode, MarkdownConversionOptions? options = null)
     {
         if (string.IsNullOrEmpty(bbcode))
             return string.Empty;
 
+        var conversion = MarkdownConversionOptions.Normalize(options);
         var root = Parse(bbcode.Replace("\r\n", "\n").Replace('\r', '\n'));
-        return NormalizeLineEndings(RenderBlocks(root.Children, 0)).Trim();
+        return NormalizeLineEndings(RenderBlocks(root.Children, 0, conversion)).Trim();
     }
 
     private static BbNode Parse(string text)
@@ -108,12 +113,22 @@ internal static class SteamBbCodeToMarkdown
                 continue;
             }
 
-            if (tag.Name.Equals("code", StringComparison.OrdinalIgnoreCase))
+            if (tag.Name.Equals("hr", StringComparison.OrdinalIgnoreCase))
             {
-                var closingStart = IndexOfClosingTag(text, "code", close + 1);
+                Current(stack).Children.Add(BbNode.Element("hr", attribute: tag.Attribute));
+                var closingStart = IndexOfClosingTag(text, "hr", close + 1);
+                index = closingStart >= 0 && string.IsNullOrWhiteSpace(text[(close + 1)..closingStart])
+                    ? closingStart + "[/hr]".Length
+                    : close + 1;
+                continue;
+            }
+
+            if (tag.Name is "code" or "noparse")
+            {
+                var closingStart = IndexOfClosingTag(text, tag.Name, close + 1);
                 var contentEnd = closingStart < 0 ? text.Length : closingStart;
-                Current(stack).Children.Add(BbNode.Element("code", text[(close + 1)..contentEnd]));
-                index = closingStart < 0 ? text.Length : contentEnd + "[/code]".Length;
+                Current(stack).Children.Add(BbNode.Element(tag.Name, text[(close + 1)..contentEnd]));
+                index = closingStart < 0 ? text.Length : contentEnd + tag.Name.Length + 3;
                 continue;
             }
 
@@ -212,7 +227,10 @@ internal static class SteamBbCodeToMarkdown
             node.Children.Add(BbNode.TextNode(text));
     }
 
-    private static string RenderBlocks(IReadOnlyList<BbNode> nodes, int indent)
+    private static string RenderBlocks(
+        IReadOnlyList<BbNode> nodes,
+        int indent,
+        MarkdownConversionOptions options)
     {
         List<string> blocks = [];
         var inline = new StringBuilder();
@@ -221,12 +239,12 @@ internal static class SteamBbCodeToMarkdown
         {
             if (!IsBlockNode(node))
             {
-                inline.Append(RenderInline(node));
+                inline.Append(RenderInline(node, options));
                 continue;
             }
 
             FlushInline();
-            var block = RenderBlock(node, indent).Trim();
+            var block = RenderBlock(node, indent, options).Trim();
             if (block.Length > 0)
                 blocks.Add(block);
         }
@@ -245,30 +263,35 @@ internal static class SteamBbCodeToMarkdown
 
     private static bool IsBlockNode(BbNode node)
     {
-        return CodeLooksBlock(node) || node.Tag is "quote" or "list" or "olist" or "table" ||
+        return CodeLooksBlock(node) ||
+               node.Tag is "hr" or "previewyoutube" or "quote" or "list" or "olist" or "table" ||
+               BridgeTagLooksBlock(node) ||
                IsHeadingTag(node.Tag);
     }
 
-    private static string RenderBlock(BbNode node, int indent)
+    private static string RenderBlock(BbNode node, int indent, MarkdownConversionOptions options)
     {
         return node.Tag switch
         {
             "code" => CodeLooksBlock(node)
-                ? RenderCodeBlock(node.Text ?? RenderInlineChildren(node))
-                : RenderInline(node),
-            "quote" => RenderQuote(node, indent),
-            "list" => RenderList(node, indent, false),
-            "olist" => RenderList(node, indent, true),
-            "table" => RenderTable(node),
-            _ when IsHeadingTag(node.Tag) => RenderHeading(node),
-            _ => RenderInline(node)
+                ? RenderCodeBlock(node.Text ?? RenderInlineChildren(node, options))
+                : RenderInline(node, options),
+            "hr" => "---",
+            "quote" => RenderQuote(node, indent, options),
+            "list" => RenderList(node, indent, false, options),
+            "olist" => RenderList(node, indent, true, options),
+            "table" => RenderTable(node, options),
+            "previewyoutube" => RenderBridgeBlock(node, options),
+            _ when IsHeadingTag(node.Tag) => RenderHeading(node, options),
+            _ when IsBridgeTag(node.Tag) => RenderBridgeBlock(node, options),
+            _ => RenderInline(node, options)
         };
     }
 
-    private static string RenderHeading(BbNode node)
+    private static string RenderHeading(BbNode node, MarkdownConversionOptions options)
     {
         var level = int.TryParse(node.Tag.AsSpan(1), out var value) ? Math.Clamp(value, 1, 6) : 1;
-        var content = RenderInlineChildren(node).Trim();
+        var content = RenderInlineChildren(node, options).Trim();
         if (content.Length == 0)
             return string.Empty;
 
@@ -284,16 +307,16 @@ internal static class SteamBbCodeToMarkdown
         return $"{new string('#', level)} {content.Replace("\n", " ", StringComparison.Ordinal)}";
     }
 
-    private static string RenderQuote(BbNode node, int indent)
+    private static string RenderQuote(BbNode node, int indent, MarkdownConversionOptions options)
     {
-        var content = RenderBlocks(node.Children, indent).Trim();
+        var content = RenderBlocks(node.Children, indent, options).Trim();
         if (content.Length == 0)
             return string.Empty;
 
         return PrefixLines(content, "> ");
     }
 
-    private static string RenderList(BbNode node, int indent, bool ordered)
+    private static string RenderList(BbNode node, int indent, bool ordered, MarkdownConversionOptions options)
     {
         var builder = new StringBuilder();
         var index = 1;
@@ -301,7 +324,7 @@ internal static class SteamBbCodeToMarkdown
         foreach (var item in node.Children.Where(static child => child.Tag == "*"))
         {
             var marker = ordered ? $"{index}. " : "- ";
-            var itemText = RenderListItem(item, indent + marker.Length);
+            var itemText = RenderListItem(item, indent + marker.Length, options);
             if (itemText.Length == 0)
                 continue;
 
@@ -316,7 +339,7 @@ internal static class SteamBbCodeToMarkdown
         return builder.ToString().TrimEnd();
     }
 
-    private static string RenderListItem(BbNode item, int indent)
+    private static string RenderListItem(BbNode item, int indent, MarkdownConversionOptions options)
     {
         List<string> parts = [];
         var inline = new StringBuilder();
@@ -325,12 +348,12 @@ internal static class SteamBbCodeToMarkdown
         {
             if (!IsBlockNode(child))
             {
-                inline.Append(RenderInline(child));
+                inline.Append(RenderInline(child, options));
                 continue;
             }
 
             FlushInline();
-            var block = RenderBlock(child, indent).Trim();
+            var block = RenderBlock(child, indent, options).Trim();
             if (block.Length > 0)
                 parts.Add(block);
         }
@@ -347,15 +370,16 @@ internal static class SteamBbCodeToMarkdown
         }
     }
 
-    private static string RenderTable(BbNode table)
+    private static string RenderTable(BbNode table, MarkdownConversionOptions options)
     {
         var rows = table.Children.Where(static child => child.Tag == "tr").ToList();
         if (rows.Count == 0)
-            return RenderInlineChildren(table).Trim();
+            return RenderInlineChildren(table, options).Trim();
 
         var cells = rows.Select(row => row.Children
                 .Where(static child => child.Tag is "th" or "td")
-                .Select(cell => RenderInlineChildren(cell).Replace("\n", "<br>", StringComparison.Ordinal).Trim())
+                .Select(cell =>
+                    RenderInlineChildren(cell, options).Replace("\n", "<br>", StringComparison.Ordinal).Trim())
                 .ToList())
             .ToList();
 
@@ -394,37 +418,41 @@ internal static class SteamBbCodeToMarkdown
         return $"{fence}\n{normalized}\n{fence}";
     }
 
-    private static string RenderInline(BbNode node)
+    private static string RenderInline(BbNode node, MarkdownConversionOptions options)
     {
         if (node is { Tag: "text", Text: not null } textNode)
             return DecodeEscapes(textNode.Text);
 
         return node.Tag switch
         {
-            "b" => WrapInline("**", RenderInlineChildren(node)),
-            "i" => WrapInline("*", RenderInlineChildren(node)),
-            "u" => $"<u>{RenderInlineChildren(node)}</u>",
-            "strike" => WrapInline("~~", RenderInlineChildren(node)),
-            "code" => RenderInlineCode(node.Text ?? RenderInlineChildren(node)),
-            "url" => RenderUrl(node),
-            "img" => RenderImage(node),
-            "tr" or "th" or "td" => RenderInlineChildren(node),
-            _ when IsBlockNode(node) => RenderBlock(node, 0),
-            _ => RenderInlineChildren(node)
+            "b" => WrapInline("**", RenderInlineChildren(node, options)),
+            "i" => WrapInline("*", RenderInlineChildren(node, options)),
+            "u" => RenderBridgeInline(node, options),
+            "spoiler" => RenderBridgeInline(node, options),
+            "previewyoutube" => RenderBridgeInline(node, options),
+            "strike" => WrapInline("~~", RenderInlineChildren(node, options)),
+            "code" => RenderInlineCode(node.Text ?? RenderInlineChildren(node, options)),
+            "noparse" => RenderInlineCode(node.Text ?? RenderInlineChildren(node, options)),
+            "url" => RenderUrl(node, options),
+            "img" => RenderImage(node, options),
+            "tr" or "th" or "td" => RenderInlineChildren(node, options),
+            _ when IsBlockNode(node) => RenderBlock(node, 0, options),
+            _ when IsBridgeTag(node.Tag) => RenderBridgeInline(node, options),
+            _ => RenderInlineChildren(node, options)
         };
     }
 
-    private static string RenderInlineChildren(BbNode node)
+    private static string RenderInlineChildren(BbNode node, MarkdownConversionOptions options)
     {
         var builder = new StringBuilder();
         foreach (var child in node.Children)
-            builder.Append(RenderInline(child));
+            builder.Append(RenderInline(child, options));
         return builder.ToString();
     }
 
-    private static string RenderUrl(BbNode node)
+    private static string RenderUrl(BbNode node, MarkdownConversionOptions options)
     {
-        var label = RenderInlineChildren(node).Trim();
+        var label = RenderInlineChildren(node, options).Trim();
         var url = DecodeEscapes(node.Attribute ?? label).Trim();
         if (url.Length == 0)
             return label;
@@ -434,10 +462,45 @@ internal static class SteamBbCodeToMarkdown
             : $"[{EscapeLinkLabel(label)}]({url})";
     }
 
-    private static string RenderImage(BbNode node)
+    private static string RenderImage(BbNode node, MarkdownConversionOptions options)
     {
-        var url = RenderInlineChildren(node).Trim();
+        var url = RenderInlineChildren(node, options).Trim();
         return url.Length == 0 ? string.Empty : $"![]({url})";
+    }
+
+    private static string RenderBridgeInline(BbNode node, MarkdownConversionOptions options)
+    {
+        if (!options.SteamBbCodeHtmlBridge)
+            return RenderInlineChildren(node, options);
+
+        return $"{RenderBridgeOpenTag(node)}{RenderInlineChildren(node, options)}{RenderBridgeCloseTag(node.Tag)}";
+    }
+
+    private static string RenderBridgeBlock(BbNode node, MarkdownConversionOptions options)
+    {
+        if (!options.SteamBbCodeHtmlBridge)
+            return RenderInlineChildren(node, options).Trim();
+
+        if (node.Children.Count == 0)
+            return $"{RenderBridgeOpenTag(node)}{RenderBridgeCloseTag(node.Tag)}";
+
+        var content = RenderBlocks(node.Children, 0, options).Trim();
+        if (content.Length == 0)
+            return $"{RenderBridgeOpenTag(node)}{RenderBridgeCloseTag(node.Tag)}";
+
+        return $"{RenderBridgeOpenTag(node)}\n\n{content}\n\n{RenderBridgeCloseTag(node.Tag)}";
+    }
+
+    private static string RenderBridgeOpenTag(BbNode node)
+    {
+        return string.IsNullOrWhiteSpace(node.Attribute)
+            ? $"<bbcode-{node.Tag}>"
+            : $"<bbcode-{node.Tag} bbcode=\"{EscapeHtmlAttribute(DecodeEscapes(node.Attribute))}\">";
+    }
+
+    private static string RenderBridgeCloseTag(string tag)
+    {
+        return $"</bbcode-{tag}>";
     }
 
     private static string WrapInline(string wrapper, string content)
@@ -489,6 +552,15 @@ internal static class SteamBbCodeToMarkdown
         return text.Replace("|", "\\|", StringComparison.Ordinal);
     }
 
+    private static string EscapeHtmlAttribute(string text)
+    {
+        return text
+            .Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("\"", "&quot;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal);
+    }
+
     private static int LongestLineLength(string text)
     {
         return text.Split('\n').Max(static line => line.Length);
@@ -504,8 +576,18 @@ internal static class SteamBbCodeToMarkdown
         if (node.Tag != "code")
             return false;
 
-        var content = node.Text ?? RenderInlineChildren(node);
+        var content = node.Text ?? string.Concat(node.Children.Select(static child => child.Text ?? string.Empty));
         return content.Contains('\n') || content.Length > 80;
+    }
+
+    private static bool BridgeTagLooksBlock(BbNode node)
+    {
+        return IsBridgeTag(node.Tag) && node.Children.Any(IsBlockNode);
+    }
+
+    private static bool IsBridgeTag(string tag)
+    {
+        return tag is "u" or "spoiler" or "previewyoutube";
     }
 
     private static bool IsListTag(string tag)

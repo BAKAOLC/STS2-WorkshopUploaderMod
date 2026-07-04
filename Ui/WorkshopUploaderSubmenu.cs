@@ -3,6 +3,7 @@ using MegaCrit.Sts2.Core.Assets;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using Steamworks;
 using STS2RitsuLib.Settings;
 using STS2RitsuLib.Ui.Shell;
 using STS2RitsuLib.Ui.Shell.Theme;
@@ -24,6 +25,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
     private const int ButtonMinWidth = 220;
     private const int ButtonMinHeight = 46;
     private const double ToastDurationSeconds = 10d;
+
     private const string WorkshopLegalAgreementUrl =
         "https://steamcommunity.com/sharedfiles/workshoplegalagreement";
 
@@ -43,12 +45,12 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
     private readonly HashSet<string> _tagSelection = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, bool> _updateChecks = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Button> _uploadButtons = [];
+    private WorkshopUploadMode? _activeUploadMode;
+    private Label _activity = null!;
     private Control _additionalPreviewPopup = null!;
     private VBoxContainer _additionalPreviewPopupBody = null!;
     private VBoxContainer _additionalPreviewRows = null!;
     private Label _additionalPreviewSummary = null!;
-    private WorkshopUploadMode? _activeUploadMode;
-    private Label _activity = null!;
     private bool _autoOpenWorkshopAfterUpload;
     private Control _bindPopup = null!;
     private VBoxContainer _bindPopupBody = null!;
@@ -72,14 +74,21 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
     private VBoxContainer _excludePopupBody = null!;
     private GridContainer _excludeRows = null!;
     private bool _forceContentUpload;
+    private IReadOnlyList<WorkshopGameBranchOption> _gameBranches = [];
+    private string _gameVersionMaxSelection = "";
+    private string _gameVersionMinSelection = "";
     private Control _languagePopup = null!;
     private VBoxContainer _languagePopupBody = null!;
     private string _languageToAdd = "schinese";
     private bool _loadingMetadataLanguage;
-    private LineEdit _maxBranch = null!;
+    private string _markdownBlockSpacing = MarkdownConversionOptions.BlockSpacingCompact;
+    private string _markdownInlineCode = MarkdownConversionOptions.InlineCodeNoparse;
+    private Control _markdownPopup = null!;
+    private VBoxContainer _markdownPopupBody = null!;
+    private string _markdownSoftBreaks = MarkdownConversionOptions.SoftBreakHard;
+    private bool _markdownSteamBbCodeHtmlBridge = true;
     private string _metadataLanguage = "english";
     private ModSettingsDropdownChoiceControl<string> _metadataLanguageSelect = null!;
-    private LineEdit _minBranch = null!;
     private VBoxContainer _modList = null!;
     private MarginContainer _pageFrame = null!;
     private int _permissionCheckSerial;
@@ -278,6 +287,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
 
         BuildBindPopup();
         BuildLanguagePopup();
+        BuildMarkdownPopup();
         BuildDependencyPopup();
         BuildTagPopup();
         BuildExcludePopup();
@@ -407,6 +417,13 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         _languagePopup = CreatePopup("LanguagePopup");
         _languagePopupBody = CreatePopupBody(_languagePopup);
         AddChild(_languagePopup);
+    }
+
+    private void BuildMarkdownPopup()
+    {
+        _markdownPopup = CreatePopup("MarkdownPopup");
+        _markdownPopupBody = CreatePopupBody(_markdownPopup);
+        AddChild(_markdownPopup);
     }
 
     private void BuildTagPopup()
@@ -608,6 +625,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         _currentSection = null;
 
         var metadata = WorkshopMetadataEditor.LoadOrCreate(mod);
+        ApplyMarkdownConversion(metadata.MarkdownConversion);
         _detectedChanges = TryDetectMetadataChanges(mod);
         AddHeader(mod);
 
@@ -660,6 +678,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         TrackDraftChanges(_description, "description");
         AddTextEditorRow(T("Summary / Description (Markdown)"), _description, updateKey: "description",
             updateValue: metadata.Update.Description);
+        AddRow(T("Markdown conversion"), CreateMuted(FormatMarkdownConversionSummary()),
+            CreateButton(T("Configure Markdown"), OpenMarkdownConversionPopup));
         _visibilityValue = metadata.Visibility ?? "private";
         _visibility = CreateDropdown(
             [
@@ -683,12 +703,6 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         _tagSummary = CreateMuted(FormatTags());
         AddRow(T("Tags"), _tagSummary, CreateButton(T("Manage Tags"), OpenTagPopup), "tags",
             metadata.Update.Tags);
-        _minBranch = CreateLine(metadata.MinBranch ?? "");
-        _maxBranch = CreateLine(metadata.MaxBranch ?? "");
-        TrackDraftChanges(_minBranch, "gameVersions");
-        TrackDraftChanges(_maxBranch, "gameVersions");
-        AddRow(T("Required game versions"), Row(_minBranch, _maxBranch), updateKey: "gameVersions",
-            updateValue: metadata.Update.GameVersions);
         _previewStatus = CreateMuted(WorkshopPaths.PreviewFile(mod.Path));
         _previewImage = CreatePreviewImage(mod);
         AddRow(T("Preview image"),
@@ -701,6 +715,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             metadata.Update.AdditionalPreviews);
 
         AddSection(T("Content Package"));
+        AddGameVersionRows(metadata);
         _excludePatterns.Clear();
         _excludePatterns.AddRange(metadata.Exclude);
         CurrentContainer().AddChild(CreateContentPackageTree(mod, metadata));
@@ -720,6 +735,158 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         _ = ResolveDependencyTitlesAsync();
         BuildUploadSection();
         _ = EnsureRemoteBaselineAsync(mod);
+    }
+
+    private void ApplyMarkdownConversion(MarkdownConversionOptions? options)
+    {
+        var normalized = MarkdownConversionOptions.Normalize(options);
+        _markdownBlockSpacing = normalized.BlockSpacing;
+        _markdownSoftBreaks = normalized.SoftBreaks;
+        _markdownInlineCode = normalized.InlineCode;
+        _markdownSteamBbCodeHtmlBridge = normalized.SteamBbCodeHtmlBridge;
+    }
+
+    private MarkdownConversionOptions BuildMarkdownConversionOptions()
+    {
+        return new MarkdownConversionOptions
+        {
+            BlockSpacing = _markdownBlockSpacing,
+            SoftBreaks = _markdownSoftBreaks,
+            InlineCode = _markdownInlineCode,
+            SteamBbCodeHtmlBridge = _markdownSteamBbCodeHtmlBridge
+        }.Normalized();
+    }
+
+    private string FormatMarkdownConversionSummary()
+    {
+        return string.Join(", ",
+            _markdownBlockSpacing == MarkdownConversionOptions.BlockSpacingBlankLine
+                ? T("Blank line between blocks")
+                : T("Compact"),
+            _markdownSoftBreaks == MarkdownConversionOptions.SoftBreakSpace
+                ? T("Collapse to spaces")
+                : T("Render as Steam line breaks"),
+            _markdownInlineCode == MarkdownConversionOptions.InlineCodeCode
+                ? T("Use code")
+                : T("Use noparse"));
+    }
+
+    private void OpenMarkdownConversionPopup()
+    {
+        RebuildMarkdownConversionPopup();
+        ShowPopup(_markdownPopup, 900, 520);
+    }
+
+    private void RebuildMarkdownConversionPopup()
+    {
+        Clear(_markdownPopupBody);
+        _markdownPopupBody.AddChild(CreateTitle(T("Markdown conversion"), 24));
+        _markdownPopupBody.AddChild(CreatePopupSettingRow(T("Markdown block spacing"), CreateDropdown(
+            [
+                (MarkdownConversionOptions.BlockSpacingCompact, T("Compact")),
+                (MarkdownConversionOptions.BlockSpacingBlankLine, T("Blank line between blocks"))
+            ],
+            _markdownBlockSpacing,
+            value =>
+            {
+                _markdownBlockSpacing = value;
+                SaveMarkdownConversionOptions();
+            })));
+        _markdownPopupBody.AddChild(CreatePopupSettingRow(T("Markdown soft line breaks"), CreateDropdown(
+            [
+                (MarkdownConversionOptions.SoftBreakHard, T("Render as Steam line breaks")),
+                (MarkdownConversionOptions.SoftBreakSpace, T("Collapse to spaces"))
+            ],
+            _markdownSoftBreaks,
+            value =>
+            {
+                _markdownSoftBreaks = value;
+                SaveMarkdownConversionOptions();
+            })));
+        _markdownPopupBody.AddChild(CreatePopupSettingRow(T("Markdown inline code"), CreateDropdown(
+            [
+                (MarkdownConversionOptions.InlineCodeNoparse, T("Use noparse")),
+                (MarkdownConversionOptions.InlineCodeCode, T("Use code"))
+            ],
+            _markdownInlineCode,
+            value =>
+            {
+                _markdownInlineCode = value;
+                SaveMarkdownConversionOptions();
+            })));
+        _markdownPopupBody.AddChild(CreatePopupSettingRow(T("Steam BBCode HTML bridge"),
+            new ModSettingsToggleControl(_markdownSteamBbCodeHtmlBridge,
+                value =>
+                {
+                    _markdownSteamBbCodeHtmlBridge = value;
+                    SaveMarkdownConversionOptions();
+                })));
+        SetPopupFooter(_markdownPopup, CreateButton(T("Close"), () => _markdownPopup.Hide()));
+    }
+
+    private Control CreatePopupSettingRow(string label, Control control)
+    {
+        var row = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        row.AddThemeConstantOverride("separation", RowGap);
+        row.AddChild(CreateFormLabel(label));
+        row.AddChild(FlexibleField(control, 360f));
+        return row;
+    }
+
+    private void SaveMarkdownConversionOptions()
+    {
+        if (_selected == null)
+            return;
+
+        SaveDraftMetadata();
+        RefreshChangeState();
+    }
+
+    private void AddGameVersionRows(WorkshopMetadata metadata)
+    {
+        _gameBranches = WorkshopGameBranchCatalog.Load();
+        _gameVersionMinSelection = ResolveBranchSelection(metadata.MinBranch);
+        _gameVersionMaxSelection = ResolveBranchSelection(metadata.MaxBranch);
+
+        var branchChoices = GetGameBranchChoices(metadata.MinBranch, metadata.MaxBranch);
+        AddRow(T("Earliest supported version"),
+            FlexibleField(CreateDropdown(branchChoices, _gameVersionMinSelection, value =>
+            {
+                _gameVersionMinSelection = value;
+                SaveDraftMetadata();
+            }), 360f));
+        AddRow(T("Latest supported version"),
+            FlexibleField(CreateDropdown(branchChoices, _gameVersionMaxSelection, value =>
+            {
+                _gameVersionMaxSelection = value;
+                SaveDraftMetadata();
+            }), 360f));
+    }
+
+    private string ResolveBranchSelection(string? branch)
+    {
+        return BlankToNull(branch ?? string.Empty) ?? string.Empty;
+    }
+
+    private IReadOnlyList<(string Value, string Label)> GetGameBranchChoices(params string?[] savedBranches)
+    {
+        var choices = new List<(string Value, string Label)> { ("", T("Any")) };
+        choices.AddRange(_gameBranches.Select(static branch => (branch.Value, branch.Label)));
+
+        foreach (var branch in savedBranches.Select(branch => BlankToNull(branch ?? string.Empty)))
+        {
+            if (branch == null ||
+                choices.Any(choice => choice.Value.Equals(branch, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            choices.Add((branch, string.Format(T("{0} (custom)"), branch)));
+        }
+
+        return choices;
     }
 
     private void BuildDependencySection(WorkshopMetadata metadata)
@@ -1155,15 +1322,17 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         metadata.Visibility = _visibilityValue;
         metadata.Tags = _tagSelection.Order(StringComparer.OrdinalIgnoreCase).ToList();
         metadata.Exclude = _excludePatterns.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        metadata.MinBranch = BlankToNull(_minBranch.Text);
-        metadata.MaxBranch = BlankToNull(_maxBranch.Text);
+        var (minBranch, maxBranch) = ResolveGameVersionRange();
+        metadata.MinBranch = minBranch;
+        metadata.MaxBranch = maxBranch;
         metadata.OpenWorkshopAfterUpload = _autoOpenWorkshopAfterUpload;
+        metadata.MarkdownConversion = BuildMarkdownConversionOptions();
         metadata.Update.Title = IsChecked("title");
         metadata.Update.Description = IsChecked("description");
         metadata.Update.Visibility = IsChecked("visibility");
         metadata.Update.Tags = IsChecked("tags");
         metadata.Update.Dependencies = IsChecked("dependencies");
-        metadata.Update.GameVersions = IsChecked("gameVersions");
+        metadata.Update.GameVersions = true;
         metadata.Update.Preview = IsChecked("preview");
         metadata.Update.AdditionalPreviews = IsChecked("additionalPreviews");
         metadata.Update.Content = IsChecked("content");
@@ -1260,7 +1429,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             if (status.CheckUnavailable)
             {
                 _permissionStatus.Text =
-                    T("Steam Workshop legal agreement status could not be checked. Continuing; Steam will report if acceptance is required.");
+                    T(
+                        "Steam Workshop legal agreement status could not be checked. Continuing; Steam will report if acceptance is required.");
                 UpdateUploadPermissionControls();
                 Main.Logger.Warn("[Audit] Workshop legal agreement precheck is unavailable; continuing upload.");
                 return true;
@@ -1272,7 +1442,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             var opened = TryShowWorkshopLegalAgreement();
             _canUploadBoundItem = true;
             _permissionStatus.Text =
-                T("Steam Workshop legal agreement must be accepted before uploading. Reopen this screen after accepting it.");
+                T(
+                    "Steam Workshop legal agreement must be accepted before uploading. Reopen this screen after accepting it.");
             UpdateUploadPermissionControls();
             ShowErrorToast(FormatWorkshopLegalAgreementOpenResult(opened), T("Upload blocked"));
             return false;
@@ -1332,8 +1503,10 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 ? T("Steam opened the Workshop legal agreement. Accept it before uploading again.")
                 : T("Steam opened the Workshop legal agreement. Accept it before uploading."),
             WorkshopLegalAgreementOpenResult.ExternalBrowser =>
-                T("Opened the Workshop legal agreement in your browser. Accept it with the same Steam account before uploading."),
-            _ => T("Could not open the Workshop legal agreement in your browser or the Steam Overlay. Open the agreement page manually and accept it with the same Steam account.")
+                T(
+                    "Opened the Workshop legal agreement in your browser. Accept it with the same Steam account before uploading."),
+            _ => T(
+                "Could not open the Workshop legal agreement in your browser or the Steam Overlay. Open the agreement page manually and accept it with the same Steam account.")
         };
     }
 
@@ -1611,7 +1784,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["title"] = WorkshopFingerprint.Text(item.Title),
-            ["description"] = WorkshopFingerprint.Text(NormalizeRemoteDescription(item.Description)),
+            ["description"] = WorkshopFingerprint.Text(
+                NormalizeRemoteDescription(item.Description, localMetadata.MarkdownConversion)),
             ["visibility"] = WorkshopFingerprint.Text(item.Visibility),
             ["tags"] = WorkshopFingerprint.Text(string.Join('\n', item.Tags.Order(StringComparer.OrdinalIgnoreCase))),
             ["dependencies"] = WorkshopFingerprint.Text(string.Join('\n', dependencies.Order())),
@@ -1638,15 +1812,16 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
 
             result[$"localized:{language}:title"] = WorkshopFingerprint.Text(localizedItem.Title);
             result[$"localized:{language}:description"] =
-                WorkshopFingerprint.Text(NormalizeRemoteDescription(localizedItem.Description));
+                WorkshopFingerprint.Text(
+                    NormalizeRemoteDescription(localizedItem.Description, localMetadata.MarkdownConversion));
         }
 
         return result;
     }
 
-    private static string NormalizeRemoteDescription(string description)
+    private static string NormalizeRemoteDescription(string description, MarkdownConversionOptions options)
     {
-        return MarkdownToSteamBbCode.Convert(SteamBbCodeToMarkdown.Convert(description));
+        return MarkdownToSteamBbCode.Convert(SteamBbCodeToMarkdown.Convert(description, options), options);
     }
 
     private async Task SyncBoundWorkshopAsync()
@@ -1721,13 +1896,14 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         if (_selected == null)
             return;
 
+        var metadata = WorkshopMetadataEditor.LoadOrCreate(_selected);
         reportProgress?.Invoke(
             T("Applying remote info..."),
             T("Writing title and description files."),
             40);
         _title.Text = item.Title;
         await File.WriteAllTextAsync(WorkshopPaths.TitleFile(_selected.Path), item.Title);
-        var markdownDescription = SteamBbCodeToMarkdown.Convert(item.Description);
+        var markdownDescription = SteamBbCodeToMarkdown.Convert(item.Description, metadata.MarkdownConversion);
         if (!string.IsNullOrWhiteSpace(item.Description))
         {
             _description.Text = markdownDescription;
@@ -1738,9 +1914,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             T("Applying remote info..."),
             T("Updating visibility and tag selections."),
             48);
-        var metadata = WorkshopMetadataEditor.LoadOrCreate(_selected);
         metadata.Title = item.Title;
-        metadata.Description = MarkdownToSteamBbCode.Convert(markdownDescription);
+        metadata.Description = MarkdownToSteamBbCode.Convert(markdownDescription, metadata.MarkdownConversion);
         if (!string.IsNullOrWhiteSpace(item.Visibility))
         {
             metadata.Visibility = item.Visibility;
@@ -1892,7 +2067,9 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         File.WriteAllText(Path.Combine(dir, WorkshopPaths.TitleFileName), item.Title);
         File.WriteAllText(
             Path.Combine(dir, WorkshopPaths.DescriptionMarkdownFileName),
-            SteamBbCodeToMarkdown.Convert(item.Description));
+            SteamBbCodeToMarkdown.Convert(
+                item.Description,
+                WorkshopMetadataEditor.LoadOrCreate(_selected).MarkdownConversion));
     }
 
     private async Task DownloadPreviewAsync(string url)
@@ -1921,7 +2098,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
 
         var previews = await SteamWorkshopLookup.GetAdditionalPreviewsAsync(itemId);
         var imagePreviews = previews
-            .Where(preview => preview.PreviewType == Steamworks.EItemPreviewType.k_EItemPreviewType_Image &&
+            .Where(preview => preview.PreviewType == EItemPreviewType.k_EItemPreviewType_Image &&
                               !string.IsNullOrWhiteSpace(preview.Url))
             .OrderBy(preview => preview.Index)
             .ToArray();
@@ -2164,7 +2341,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         var metadata = WorkshopMetadataEditor.LoadOrCreate(_selected);
         var normalized = WorkshopPaths.NormalizeAdditionalPreviewFileName(fileName);
         metadata.AdditionalPreviewImages.RemoveAll(item =>
-            string.Equals(WorkshopPaths.NormalizeAdditionalPreviewFileName(item), normalized, StringComparison.OrdinalIgnoreCase));
+            string.Equals(WorkshopPaths.NormalizeAdditionalPreviewFileName(item), normalized,
+                StringComparison.OrdinalIgnoreCase));
         var path = WorkshopPaths.AdditionalPreviewFile(_selected.Path, normalized);
         if (File.Exists(path))
             File.Delete(path);
@@ -2653,7 +2831,6 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         Add("description", T("Description"), plan.Metadata.Update.Description);
         Add("visibility", T("Visibility"), plan.Metadata.Update.Visibility);
         Add("tags", T("Tags"), plan.Metadata.Update.Tags);
-        Add("gameVersions", T("Required game versions"), plan.Metadata.Update.GameVersions);
         Add("preview", T("Preview image"), plan.Metadata.Update.Preview);
         Add("additionalPreviews", T("Additional preview images"), plan.Metadata.Update.AdditionalPreviews);
         return rows;
@@ -2706,6 +2883,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             rows.Add(T("Content files (forced)"));
         else if (plan.Changed("content"))
             rows.Add(T("Content files"));
+        if (plan.WillUploadContent)
+            rows.Add(T("Supported game versions"));
         return rows;
     }
 
@@ -3282,7 +3461,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 : _title.Text.Trim()),
             "description" => WorkshopFingerprint.Text(string.IsNullOrWhiteSpace(_description?.Text)
                 ? metadata.Description
-                : MarkdownToSteamBbCode.Convert(_description.Text)),
+                : MarkdownToSteamBbCode.Convert(_description.Text, metadata.MarkdownConversion)),
             "visibility" => WorkshopFingerprint.Text(_visibilityValue),
             "tags" => WorkshopFingerprint.Text(string.Join('\n',
                 _tagSelection.Order(StringComparer.OrdinalIgnoreCase))),
@@ -3307,7 +3486,9 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 Title = string.IsNullOrWhiteSpace(_title?.Text) ? null : _title.Text.Trim(),
                 Description = string.IsNullOrWhiteSpace(_description?.Text)
                     ? null
-                    : MarkdownToSteamBbCode.Convert(_description.Text)
+                    : MarkdownToSteamBbCode.Convert(
+                        _description.Text,
+                        WorkshopMetadataEditor.LoadOrCreate(_selected).MarkdownConversion)
             };
         else
             text = WorkshopTemplateService.LoadEffectiveMetadata(_selected)
@@ -3323,9 +3504,15 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
 
     private string FormatGameVersionFingerprintText()
     {
-        var min = BlankToNull(_minBranch?.Text ?? string.Empty);
-        var max = BlankToNull(_maxBranch?.Text ?? string.Empty);
+        var (min, max) = ResolveGameVersionRange();
         return $"{min}\n{max}";
+    }
+
+    private (string? Min, string? Max) ResolveGameVersionRange()
+    {
+        var selectedMin = BlankToNull(_gameVersionMinSelection);
+        var selectedMax = BlankToNull(_gameVersionMaxSelection);
+        return (selectedMin, selectedMax);
     }
 
     private static bool TryParseLocalizedChangeKey(string key, out string language, out string field)
@@ -4074,6 +4261,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             return _tagPopup;
         if (_additionalPreviewPopup?.Visible == true)
             return _additionalPreviewPopup;
+        if (_markdownPopup?.Visible == true)
+            return _markdownPopup;
         if (_languagePopup?.Visible == true)
             return _languagePopup;
         if (_dependencyPopup?.Visible == true)

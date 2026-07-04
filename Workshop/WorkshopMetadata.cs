@@ -35,6 +35,9 @@ internal sealed class WorkshopMetadata
 
     [JsonPropertyName("openWorkshopAfterUpload")]
     public bool OpenWorkshopAfterUpload { get; set; }
+
+    [JsonPropertyName("markdownConversion")]
+    public MarkdownConversionOptions MarkdownConversion { get; set; } = new();
 }
 
 internal sealed class LocalizedWorkshopText
@@ -60,7 +63,8 @@ internal sealed class WorkshopUpdateSelection
 
     [JsonPropertyName("preview")] public bool Preview { get; set; } = true;
 
-    [JsonPropertyName("additionalPreviews")] public bool AdditionalPreviews { get; set; } = true;
+    [JsonPropertyName("additionalPreviews")]
+    public bool AdditionalPreviews { get; set; } = true;
 
     [JsonPropertyName("content")] public bool Content { get; set; } = true;
 

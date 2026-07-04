@@ -23,6 +23,7 @@ internal static class WorkshopUploadPlanner
                            !string.Equals(old, pair.Value, StringComparison.Ordinal))
             .Select(pair => pair.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        changed.Remove("gameVersions");
 
         return new WorkshopUploadPlan
         {
@@ -74,7 +75,8 @@ internal static class WorkshopUploadPlanner
         foreach (var fileName in metadata.AdditionalPreviewImages)
         {
             var normalized = WorkshopPaths.NormalizeAdditionalPreviewFileName(fileName);
-            parts.Add($"{normalized}:{WorkshopFingerprint.File(WorkshopPaths.AdditionalPreviewFile(mod.Path, normalized))}");
+            parts.Add(
+                $"{normalized}:{WorkshopFingerprint.File(WorkshopPaths.AdditionalPreviewFile(mod.Path, normalized))}");
         }
 
         return WorkshopFingerprint.Text(string.Join('\n', parts));

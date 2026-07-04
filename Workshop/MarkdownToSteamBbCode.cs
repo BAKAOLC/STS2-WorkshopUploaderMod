@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Markdig;
 using Markdig.Extensions.Tables;
 using Markdig.Syntax;
@@ -6,56 +7,66 @@ using Markdig.Syntax.Inlines;
 
 namespace STS2WorkshopUploader.Workshop;
 
-internal static class MarkdownToSteamBbCode
+internal static partial class MarkdownToSteamBbCode
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseAdvancedExtensions()
         .Build();
 
-    public static string Convert(string markdown)
+    public static string Convert(string markdown, MarkdownConversionOptions? options = null)
     {
         if (string.IsNullOrWhiteSpace(markdown))
             return string.Empty;
 
+        var conversion = MarkdownConversionOptions.Normalize(options);
         var document = Markdown.Parse(markdown, Pipeline);
-        return NormalizeLineEndings(RenderBlocks(document)).Trim();
+        return NormalizeLineEndings(RenderBlocks(document, conversion)).Trim();
     }
 
-    private static string RenderBlocks(ContainerBlock container)
+    private static string RenderBlocks(ContainerBlock container, MarkdownConversionOptions options)
     {
         List<string> rendered = [];
 
         foreach (var block in container)
         {
-            var text = RenderBlock(block).Trim();
+            var text = RenderBlock(block, options);
+            text = block is ThematicBreakBlock ? text.TrimEnd() : text.Trim();
             if (text.Length > 0)
                 rendered.Add(text);
         }
 
-        return string.Join("\n\n", rendered);
+        var separator = options.BlockSpacing == MarkdownConversionOptions.BlockSpacingBlankLine ? "\n\n" : "\n";
+        return string.Join(separator, rendered);
     }
 
-    private static string RenderBlock(Block block)
+    private static string RenderBlock(Block block, MarkdownConversionOptions options)
     {
         return block switch
         {
-            HeadingBlock heading => RenderHeading(heading),
-            ParagraphBlock paragraph => RenderInline(paragraph.Inline),
-            ListBlock list => RenderList(list),
-            QuoteBlock quote => RenderQuote(quote),
+            HeadingBlock heading => RenderHeading(heading, options),
+            ParagraphBlock paragraph => RenderInline(paragraph.Inline, options),
+            ListBlock list => RenderList(list, options),
+            QuoteBlock quote => RenderQuote(quote, options),
             FencedCodeBlock code => RenderCodeBlock(code),
             CodeBlock code => RenderCodeBlock(code),
-            ThematicBreakBlock => "----",
-            Table table => RenderTable(table),
-            HtmlBlock html => EscapeText(html.Lines.ToString()),
+            ThematicBreakBlock => "\n[hr][/hr]",
+            Table table => RenderTable(table, options),
+            HtmlBlock html => RenderHtmlBlock(html, options),
             LeafBlock leaf => EscapeText(leaf.Lines.ToString()),
-            ContainerBlock container => RenderBlocks(container),
+            ContainerBlock container => RenderBlocks(container, options),
             _ => string.Empty
         };
     }
 
-    private static string RenderHeading(HeadingBlock heading)
+    private static string RenderHeading(HeadingBlock heading, MarkdownConversionOptions options)
     {
+        var content = RenderInline(heading.Inline, options).Trim();
+        if (content.Length == 0)
+            return string.Empty;
+
+        if (heading.Level >= 4)
+            return $"[b]{content}[/b]";
+
         var tag = heading.Level switch
         {
             1 => "h1",
@@ -63,10 +74,10 @@ internal static class MarkdownToSteamBbCode
             _ => "h3"
         };
 
-        return $"[{tag}]{RenderInline(heading.Inline).Trim()}[/{tag}]";
+        return $"[{tag}]{content}[/{tag}]";
     }
 
-    private static string RenderList(ListBlock list)
+    private static string RenderList(ListBlock list, MarkdownConversionOptions options)
     {
         var tag = list.IsOrdered ? "olist" : "list";
         var builder = new StringBuilder();
@@ -77,7 +88,7 @@ internal static class MarkdownToSteamBbCode
             if (item is not ListItemBlock listItem)
                 continue;
 
-            var text = RenderListItem(listItem);
+            var text = RenderListItem(listItem, options);
             if (text.Length > 0)
                 builder.Append("[*]").AppendLine(text);
         }
@@ -86,13 +97,13 @@ internal static class MarkdownToSteamBbCode
         return builder.ToString();
     }
 
-    private static string RenderListItem(ListItemBlock listItem)
+    private static string RenderListItem(ListItemBlock listItem, MarkdownConversionOptions options)
     {
         List<string> parts = [];
 
         foreach (var child in listItem)
         {
-            var text = RenderBlock(child).Trim();
+            var text = RenderBlock(child, options).Trim();
             if (text.Length > 0)
                 parts.Add(text);
         }
@@ -100,9 +111,9 @@ internal static class MarkdownToSteamBbCode
         return string.Join("\n", parts);
     }
 
-    private static string RenderQuote(QuoteBlock quote)
+    private static string RenderQuote(QuoteBlock quote, MarkdownConversionOptions options)
     {
-        var content = RenderBlocks(quote).Trim();
+        var content = RenderBlocks(quote, options).Trim();
         return content.Length == 0 ? string.Empty : $"[quote]\n{content}\n[/quote]";
     }
 
@@ -111,7 +122,7 @@ internal static class MarkdownToSteamBbCode
         return $"[code]\n{EscapeCode(code.Lines.ToString().TrimEnd())}\n[/code]";
     }
 
-    private static string RenderTable(Table table)
+    private static string RenderTable(Table table, MarkdownConversionOptions options)
     {
         var builder = new StringBuilder();
         builder.AppendLine("[table]");
@@ -126,8 +137,8 @@ internal static class MarkdownToSteamBbCode
             {
                 var tag = row.IsHeader ? "th" : "td";
                 var content = cellBlock is TableCell cell
-                    ? RenderTableCell(cell).Trim()
-                    : RenderBlock(cellBlock).Trim();
+                    ? RenderTableCell(cell, options).Trim()
+                    : RenderBlock(cellBlock, options).Trim();
                 builder.Append('[').Append(tag).Append(']');
                 builder.Append(content);
                 builder.Append("[/").Append(tag).AppendLine("]");
@@ -140,13 +151,13 @@ internal static class MarkdownToSteamBbCode
         return builder.ToString();
     }
 
-    private static string RenderTableCell(TableCell cell)
+    private static string RenderTableCell(TableCell cell, MarkdownConversionOptions options)
     {
         List<string> parts = [];
 
         foreach (var block in cell)
         {
-            var text = RenderBlock(block).Trim();
+            var text = RenderBlock(block, options).Trim();
             if (text.Length > 0)
                 parts.Add(text);
         }
@@ -154,7 +165,7 @@ internal static class MarkdownToSteamBbCode
         return string.Join("\n", parts);
     }
 
-    private static string RenderInline(ContainerInline? container)
+    private static string RenderInline(ContainerInline? container, MarkdownConversionOptions options)
     {
         if (container == null)
             return string.Empty;
@@ -164,49 +175,49 @@ internal static class MarkdownToSteamBbCode
 
         while (inline != null)
         {
-            builder.Append(RenderInline(inline));
+            builder.Append(RenderInline(inline, options));
             inline = inline.NextSibling;
         }
 
         return builder.ToString();
     }
 
-    private static string RenderInline(Inline inline)
+    private static string RenderInline(Inline inline, MarkdownConversionOptions options)
     {
         return inline switch
         {
             LiteralInline literal => EscapeText(literal.Content.ToString()),
-            CodeInline code => $"[code]{EscapeCode(code.Content)}[/code]",
-            LineBreakInline => "\n",
-            HtmlInline html => EscapeText(html.Tag),
-            LinkInline { IsImage: true } image => RenderImage(image),
-            LinkInline link => RenderLink(link),
-            EmphasisInline emphasis => RenderEmphasis(emphasis),
-            ContainerInline nested => RenderInline(nested),
+            CodeInline code => RenderInlineCode(code.Content, options),
+            LineBreakInline lineBreak => RenderLineBreak(lineBreak, options),
+            HtmlInline html => RenderHtmlTag(html.Tag, options),
+            LinkInline { IsImage: true } image => RenderImage(image, options),
+            LinkInline link => RenderLink(link, options),
+            EmphasisInline emphasis => RenderEmphasis(emphasis, options),
+            ContainerInline nested => RenderInline(nested, options),
             _ => EscapeText(inline.ToString() ?? string.Empty)
         };
     }
 
-    private static string RenderImage(LinkInline image)
+    private static string RenderImage(LinkInline image, MarkdownConversionOptions options)
     {
         if (string.IsNullOrWhiteSpace(image.Url))
-            return RenderInline(image);
+            return RenderInline(image, options);
 
         return $"[img]{EscapeUrl(image.Url)}[/img]";
     }
 
-    private static string RenderLink(LinkInline link)
+    private static string RenderLink(LinkInline link, MarkdownConversionOptions options)
     {
-        var label = RenderInline(link).Trim();
+        var label = RenderInline(link, options).Trim();
         if (string.IsNullOrWhiteSpace(link.Url))
             return label;
 
         return $"[url={EscapeUrl(link.Url)}]{label}[/url]";
     }
 
-    private static string RenderEmphasis(EmphasisInline emphasis)
+    private static string RenderEmphasis(EmphasisInline emphasis, MarkdownConversionOptions options)
     {
-        var content = RenderInline(emphasis);
+        var content = RenderInline(emphasis, options);
         return emphasis.DelimiterChar switch
         {
             '*' or '_' when emphasis.DelimiterCount >= 2 => $"[b]{content}[/b]",
@@ -214,6 +225,65 @@ internal static class MarkdownToSteamBbCode
             '~' => $"[strike]{content}[/strike]",
             _ => content
         };
+    }
+
+    private static string RenderInlineCode(string content, MarkdownConversionOptions options)
+    {
+        if (options.InlineCode == MarkdownConversionOptions.InlineCodeCode)
+            return $"[code]{EscapeCode(content)}[/code]";
+
+        return content.Contains("[/noparse]", StringComparison.OrdinalIgnoreCase)
+            ? EscapeText(content)
+            : $"[noparse]{content}[/noparse]";
+    }
+
+    private static string RenderLineBreak(LineBreakInline lineBreak, MarkdownConversionOptions options)
+    {
+        return lineBreak.IsHard || options.SoftBreaks == MarkdownConversionOptions.SoftBreakHard ? "\n" : " ";
+    }
+
+    private static string RenderHtmlBlock(HtmlBlock html, MarkdownConversionOptions options)
+    {
+        var lines = html.Lines.Lines.Select(line => RenderHtmlTag(line.ToString(), options));
+        return string.Join('\n', lines);
+    }
+
+    private static string RenderHtmlTag(string htmlTag, MarkdownConversionOptions options)
+    {
+        if (!options.SteamBbCodeHtmlBridge)
+            return EscapeText(htmlTag);
+
+        var empty = BbCodeHtmlTagEmptyRegex().Match(htmlTag);
+        if (empty.Success)
+        {
+            var tag = empty.Groups[1].Value;
+            var closeTag = empty.Groups[3].Value;
+            if (tag.Equals(closeTag, StringComparison.OrdinalIgnoreCase))
+                return RenderBbCodeOpenTag(tag, empty.Groups[2].Value) + RenderBbCodeCloseTag(closeTag);
+        }
+
+        var open = BbCodeHtmlTagOpenRegex().Match(htmlTag);
+        if (open.Success)
+            return RenderBbCodeOpenTag(open.Groups[1].Value, open.Groups[2].Value);
+
+        var close = BbCodeHtmlTagCloseRegex().Match(htmlTag);
+        if (close.Success)
+            return RenderBbCodeCloseTag(close.Groups[1].Value);
+
+        return EscapeText(htmlTag);
+    }
+
+    private static string RenderBbCodeOpenTag(string name, string attribute)
+    {
+        var tag = name.ToLowerInvariant();
+        return string.IsNullOrEmpty(attribute)
+            ? $"[{tag}]"
+            : $"[{tag}={EscapeUrl(attribute)}]";
+    }
+
+    private static string RenderBbCodeCloseTag(string name)
+    {
+        return $"[/{name.ToLowerInvariant()}]";
     }
 
     private static string EscapeText(string text)
@@ -253,4 +323,14 @@ internal static class MarkdownToSteamBbCode
     {
         return text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
     }
+
+    [GeneratedRegex(
+        """^\s*<bbcode-([A-Za-z0-9_]+)(?:\s+bbcode\s*=\s*"([^"]*)"\s*)?>\s*</bbcode-([A-Za-z0-9_]+)\s*>\s*$""")]
+    private static partial Regex BbCodeHtmlTagEmptyRegex();
+
+    [GeneratedRegex("""^\s*<bbcode-([A-Za-z0-9_]+)(?:\s+bbcode\s*=\s*"([^"]*)"\s*)?>\s*$""")]
+    private static partial Regex BbCodeHtmlTagOpenRegex();
+
+    [GeneratedRegex("""^\s*</bbcode-([A-Za-z0-9_]+)\s*>\s*$""")]
+    private static partial Regex BbCodeHtmlTagCloseRegex();
 }

@@ -99,18 +99,13 @@ internal static class SteamWorkshopUploader
         if (metadata.Update.Tags && plan.Changed("tags"))
             Touch(SteamUGC.SetItemTags(handle, metadata.Tags), "tags", "tags");
 
-        if (metadata.Update.GameVersions && plan.Changed("gameVersions"))
+        if (plan.WillUploadContent)
+        {
+            Touch(SteamUGC.SetItemContent(handle, plan.StagingPath), "content", "content");
             Touch(
                 SteamUGC.SetRequiredGameVersions(handle, metadata.MinBranch ?? "", metadata.MaxBranch ?? ""),
                 "game versions",
                 "gameVersions");
-
-        if (plan.Mode == WorkshopUploadMode.Full &&
-            metadata.Update.Content &&
-            (metadata.Update.ForceContent || plan.Changed("content")) &&
-            plan.StagingPath != null)
-        {
-            Touch(SteamUGC.SetItemContent(handle, plan.StagingPath), "content", "content");
             contentSubmitted = true;
         }
 
