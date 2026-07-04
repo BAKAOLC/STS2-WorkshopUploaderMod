@@ -139,7 +139,17 @@ internal static class SteamWorkshopUploader
             progress,
             WorkshopUploadProgressOperation.MainUpdate);
         if (update.m_eResult != EResult.k_EResultOK)
+        {
+            if (update.m_eResult == EResult.k_EResultTimeout &&
+                await TryVerifyTimedOutMainUpdate(plan, item, submittedKeys))
+                return new MainUpdateResult(
+                    "submitted; Steam returned timeout but remote metadata matches",
+                    contentSubmitted,
+                    submittedKeys);
+
             throw new InvalidOperationException($"Workshop update failed: {update.m_eResult}");
+        }
+
         if (update.m_bUserNeedsToAcceptWorkshopLegalAgreement)
             throw new WorkshopLegalAgreementException(
                 "Steam requires the user to accept the Workshop legal agreement before this update can be published.");
@@ -155,6 +165,64 @@ internal static class SteamWorkshopUploader
             Ensure(ok, field);
             touched = true;
             submittedKeys.Add(key);
+        }
+    }
+
+    private static async Task<bool> TryVerifyTimedOutMainUpdate(
+        WorkshopUploadPlan plan,
+        PublishedFileId_t item,
+        IReadOnlySet<string> submittedKeys)
+    {
+        try
+        {
+            var remote = (await SteamWorkshopLookup.GetItemsAsync([item.m_PublishedFileId])).FirstOrDefault();
+            if (remote == null)
+                return false;
+
+            var metadata = plan.Metadata;
+            var checkedAny = false;
+
+            if (submittedKeys.Contains("title") && metadata.Title != null)
+            {
+                checkedAny = true;
+                if (!string.Equals(remote.Title, metadata.Title, StringComparison.Ordinal))
+                    return false;
+            }
+
+            if (submittedKeys.Contains("description") && metadata.Description != null)
+            {
+                checkedAny = true;
+                if (!string.Equals(remote.Description, metadata.Description, StringComparison.Ordinal))
+                    return false;
+            }
+
+            if (submittedKeys.Contains("visibility") && metadata.Visibility != null)
+            {
+                checkedAny = true;
+                if (!string.Equals(remote.Visibility, metadata.Visibility, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            if (submittedKeys.Contains("tags"))
+            {
+                checkedAny = true;
+                var remoteTags = remote.Tags.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (metadata.Tags.Any(tag => !remoteTags.Contains(tag)))
+                    return false;
+            }
+
+            if (!checkedAny)
+                return false;
+
+            Main.Logger.Warn(
+                $"[Audit] Steam returned timeout for main Workshop update, but remote metadata now matches submitted fields. Treating update as submitted. ItemId={item.m_PublishedFileId}, VerifiedKeys={FormatKeys(submittedKeys)}.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Main.Logger.Warn(
+                $"[Audit] Steam returned timeout for main Workshop update and remote verification failed. ItemId={item.m_PublishedFileId}, Error={ex}");
+            return false;
         }
     }
 
