@@ -248,5 +248,8 @@
   "Content files": "内容文件",
   "Content files (forced)": "内容文件（强制）",
   "Will update": "会更新",
+  "Confirm supported game versions": "确认支持游戏版本",
+  "Steam may return a timeout after applying supported game versions. Please open the Workshop page and confirm the supported game version range was applied correctly.": "Steam 在应用支持游戏版本范围后可能仍返回超时。请打开创意工坊页面，确认支持游戏版本范围是否正确生效。",
+  "OK": "确定",
   "Skipped": "跳过"
 }

@@ -1550,15 +1550,17 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             var uploadProgress = new Progress<WorkshopUploadProgress>(UpdateSteamUploadProgress);
             _activeUploadMode = mode;
             var result = await SteamWorkshopUploader.UploadAsync(plan, uploadProgress);
-            SetActivity(result);
+            SetActivity(result.Message);
             UpdateTaskOverlay(T("Upload complete."), T("Refreshing local upload records and change state."), 100);
             var itemId = ResolveCurrentWorkshopItemId();
             EndTaskOverlay();
             Main.Logger.Info(
-                $"[Audit] Upload completed. ModId={plan.Mod.Id}, ItemId={itemId?.ToString() ?? "<unknown>"}, Result={result}.");
+                $"[Audit] Upload completed. ModId={plan.Mod.Id}, ItemId={itemId?.ToString() ?? "<unknown>"}, Result={result.Message}.");
             ShowInfoToast(T("Upload completed."), T("Upload complete"), itemId);
             if (_autoOpenWorkshopAfterUpload)
                 OpenWorkshopPage(itemId);
+            if (result.RequiresGameVersionConfirmation)
+                ShowRequiredGameVersionConfirmationPopup(itemId);
             if (_selected != null && string.Equals(_selected.Path, selectedPath, StringComparison.OrdinalIgnoreCase))
                 RebuildEditor(_selected);
         }
@@ -4084,6 +4086,33 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             RitsuToastLevel.Info,
             ToastDurationSeconds,
             workshopItemId == null ? null : () => OpenWorkshopPage(workshopItemId)));
+    }
+
+    private void ShowRequiredGameVersionConfirmationPopup(ulong? workshopItemId)
+    {
+        var body = T("Steam may return a timeout after applying supported game versions. Please open the Workshop page and confirm the supported game version range was applied correctly.");
+        if (workshopItemId is null or 0)
+        {
+            ModSettingsUiFactory.ShowStyledConfirm(
+                this,
+                T("Confirm supported game versions"),
+                body,
+                string.Empty,
+                T("OK"),
+                false,
+                () => { },
+                showCancel: false);
+            return;
+        }
+
+        ModSettingsUiFactory.ShowStyledConfirm(
+            this,
+            T("Confirm supported game versions"),
+            body,
+            T("Close"),
+            T("Open Workshop Page"),
+            false,
+            () => OpenWorkshopPage(workshopItemId));
     }
 
     private static void ShowErrorToast(string body, string title)

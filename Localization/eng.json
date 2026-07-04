@@ -248,5 +248,8 @@
   "Content files": "Content files",
   "Content files (forced)": "Content files (forced)",
   "Will update": "Will update",
+  "Confirm supported game versions": "Confirm supported game versions",
+  "Steam may return a timeout after applying supported game versions. Please open the Workshop page and confirm the supported game version range was applied correctly.": "Steam may return a timeout after applying supported game versions. Please open the Workshop page and confirm the supported game version range was applied correctly.",
+  "OK": "OK",
   "Skipped": "Skipped"
 }

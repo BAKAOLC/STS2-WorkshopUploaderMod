@@ -9,7 +9,7 @@ internal static class SteamWorkshopUploader
     private static readonly AppId_t Sts2AppId = new(Const.Sts2SteamAppId);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
 
-    public static async Task<string> UploadAsync(
+    public static async Task<WorkshopUploadResult> UploadAsync(
         WorkshopUploadPlan plan,
         IProgress<WorkshopUploadProgress>? progress = null)
     {
@@ -39,7 +39,9 @@ internal static class SteamWorkshopUploader
         WorkshopJson.Write(WorkshopPaths.MetadataFile(plan.Mod.Path), plan.Metadata);
 
         var changed = plan.ChangedKeys.Count == 0 ? "no changed fields" : string.Join(", ", plan.ChangedKeys.Order());
-        return $"Uploaded item {item.m_PublishedFileId}; main update: {mainUpdate.Summary}; changed: {changed}";
+        return new WorkshopUploadResult(
+            $"Uploaded item {item.m_PublishedFileId}; main update: {mainUpdate.Summary}; changed: {changed}",
+            mainUpdate.RequiresGameVersionConfirmation);
     }
 
     private static async Task<PublishedFileId_t> ResolveWorkshopItem(WorkshopUploadPlan plan)
@@ -127,7 +129,7 @@ internal static class SteamWorkshopUploader
         {
             Main.Logger.Info(
                 $"[Audit] Main Workshop update skipped. ItemId={item.m_PublishedFileId}, ChangedKeys={FormatKeys(plan.ChangedKeys)}.");
-            return new MainUpdateResult("skipped", false, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            return new MainUpdateResult("skipped", false, false, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
 
         Main.Logger.Info(
@@ -143,8 +145,11 @@ internal static class SteamWorkshopUploader
             if (update.m_eResult == EResult.k_EResultTimeout &&
                 await TryVerifyTimedOutMainUpdate(plan, item, submittedKeys))
                 return new MainUpdateResult(
-                    "submitted; Steam returned timeout but remote metadata matches",
+                    submittedKeys.Contains("gameVersions")
+                        ? "submitted; Steam returned timeout after required game versions update"
+                        : "submitted; Steam returned timeout but remote metadata matches",
                     contentSubmitted,
+                    submittedKeys.Contains("gameVersions"),
                     submittedKeys);
 
             throw new InvalidOperationException($"Workshop update failed: {update.m_eResult}");
@@ -158,6 +163,7 @@ internal static class SteamWorkshopUploader
         return new MainUpdateResult(
             changelogOnly ? "changelog submitted" : "submitted",
             contentSubmitted,
+            submittedKeys.Contains("gameVersions"),
             submittedKeys);
 
         void Touch(bool ok, string field, string key)
@@ -173,6 +179,13 @@ internal static class SteamWorkshopUploader
         PublishedFileId_t item,
         IReadOnlySet<string> submittedKeys)
     {
+        if (submittedKeys.Contains("gameVersions"))
+        {
+            Main.Logger.Warn(
+                $"[Audit] Steam returned timeout for main Workshop update after required game versions were submitted. Steam may still commit these updates successfully, and required game versions cannot be verified through the Workshop details query. Treating update as submitted. ItemId={item.m_PublishedFileId}, SubmittedKeys={FormatKeys(submittedKeys)}.");
+            return true;
+        }
+
         try
         {
             var remote = (await SteamWorkshopLookup.GetItemsAsync([item.m_PublishedFileId])).FirstOrDefault();
@@ -529,5 +542,10 @@ internal static class SteamWorkshopUploader
     private sealed record MainUpdateResult(
         string Summary,
         bool ContentSubmitted,
+        bool RequiresGameVersionConfirmation,
         IReadOnlySet<string> SubmittedFingerprintKeys);
 }
+
+internal sealed record WorkshopUploadResult(
+    string Message,
+    bool RequiresGameVersionConfirmation);
