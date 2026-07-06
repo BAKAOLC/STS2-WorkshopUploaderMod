@@ -1164,7 +1164,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         addGrid.AddThemeConstantOverride("v_separation", DenseMargin);
         foreach (var language in GetAddableLanguageChoices(_selected)
                      .Where(choice => !string.IsNullOrWhiteSpace(choice.Value)))
-            addGrid.AddChild(CreateButton(language.Label, () => AddTextLanguage(language.Value)));
+            addGrid.AddChild(CreateGridButton(language.Label, () => AddTextLanguage(language.Value)));
         _languagePopupBody.AddChild(addGrid);
 
         SetPopupFooter(_languagePopup, CreateButton(T("Close"), () => _languagePopup.Hide()));
@@ -2525,16 +2525,14 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
     {
         var selected = _tagSelection.Contains(tag.Value);
         var text = selected ? string.Format(T("{0} selected"), tag.DisplayName) : tag.DisplayName;
-        var button = CreateButton(text, () =>
+        var button = CreateGridButton(text, () =>
         {
             if (selected)
                 _tagSelection.Remove(tag.Value);
             else
                 _tagSelection.Add(tag.Value);
             RebuildTagPopup();
-        }, selected ? ModSettingsButtonTone.Accent : ModSettingsButtonTone.Normal);
-        button.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        button.CustomMinimumSize = new Vector2(0f, 44f);
+        }, selected ? ModSettingsButtonTone.Accent : ModSettingsButtonTone.Normal, 44f);
         button.TooltipText = $"{T("Steam tag")}: {tag.Value} · {FormatTagSource(tag.Source)}";
         return button;
     }
@@ -4252,6 +4250,16 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         var hasWideText = text.Any(character => character > 127);
         var perCharacter = hasWideText ? 18f : 11f;
         return Mathf.Clamp(text.Length * perCharacter + 54f, ButtonMinWidth, 340f);
+    }
+
+    private static Button CreateGridButton(string text, Action action,
+        ModSettingsButtonTone tone = ModSettingsButtonTone.Normal,
+        float minHeight = ButtonMinHeight)
+    {
+        var button = CreateButton(text, action, tone);
+        button.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        button.CustomMinimumSize = new Vector2(0f, minHeight);
+        return button;
     }
 
     private static Button CreateSmallButton(string text, Action action,
