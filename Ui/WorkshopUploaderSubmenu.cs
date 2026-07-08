@@ -24,6 +24,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
     private const int ScrollbarGutter = 18;
     private const int ButtonMinWidth = 220;
     private const int ButtonMinHeight = 46;
+    private const int PreviewDownloadMaxAttempts = 3;
     private const double ToastDurationSeconds = 10d;
 
     private const string WorkshopLegalAgreementUrl =
@@ -1703,6 +1704,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         LocalModInfo mod,
         ulong itemId,
         bool force,
+        bool useLocalAdditionalPreviewBaseline = false,
         Action<string, string, double>? reportProgress = null)
     {
         try
@@ -1719,8 +1721,16 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 82);
             Main.Logger.Info(
                 $"[Audit] Remote baseline refresh started. ModId={mod.Id}, ItemId={itemId}, Force={force}.");
-            var item = (await SteamWorkshopLookup.GetItemsAsync([itemId], "english")).FirstOrDefault() ??
-                       (await SteamWorkshopLookup.GetItemsAsync([itemId])).FirstOrDefault();
+            var item = (await SteamWorkshopLookup.GetItemsAsync([itemId], "english")).FirstOrDefault();
+            if (item == null)
+            {
+                reportProgress?.Invoke(
+                    T("Refreshing remote baseline..."),
+                    T("Default language data was not found. Requesting fallback Workshop data."),
+                    84);
+                item = (await SteamWorkshopLookup.GetItemsAsync([itemId])).FirstOrDefault();
+            }
+
             if (item == null)
             {
                 SetActivity(string.Format(T("Workshop item {0} was not found."), itemId));
@@ -1734,6 +1744,11 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             var dependencies = await SteamWorkshopLookup.GetDependenciesAsync(itemId);
             reportProgress?.Invoke(
                 T("Refreshing remote baseline..."),
+                T("Fetching additional preview metadata for change detection."),
+                88);
+            var additionalPreviews = await SteamWorkshopLookup.GetAdditionalPreviewsAsync(itemId);
+            reportProgress?.Invoke(
+                T("Refreshing remote baseline..."),
                 T("Fetching localized Workshop text for change detection."),
                 90);
             var localized = await SteamWorkshopLookup.GetLocalizedItemAsync(
@@ -1741,13 +1756,27 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 WorkshopTagCatalog.LanguageOptions.Select(language => language.Code));
             reportProgress?.Invoke(
                 T("Refreshing remote baseline..."),
-                T("Calculating remote fingerprints and installed content state."),
-                94);
+                string.Format(T("Calculating fingerprints for {0} localized entries and {1} additional preview(s)."),
+                    localized.Count,
+                    additionalPreviews.Count(preview => preview.PreviewType == EItemPreviewType.k_EItemPreviewType_Image)),
+                92);
             var localMetadata = WorkshopTemplateService.LoadEffectiveMetadata(mod);
             state.WorkshopItemId = itemId;
-            state.Fingerprints = BuildRemoteBaselineFingerprints(mod, item, dependencies, localized, localMetadata);
+            state.Fingerprints = BuildRemoteBaselineFingerprints(
+                mod,
+                item,
+                dependencies,
+                additionalPreviews,
+                localized,
+                localMetadata,
+                useLocalAdditionalPreviewBaseline);
             var installedPath = SteamWorkshopLookup.TryGetInstalledContentPath(itemId);
             if (!string.IsNullOrWhiteSpace(installedPath))
+            {
+                reportProgress?.Invoke(
+                    T("Refreshing remote baseline..."),
+                    T("Reading installed Workshop content files for comparison."),
+                    94);
                 state.ContentFiles = StagingBuilder.EnumerateDirectoryFiles(installedPath)
                     .ToDictionary(
                         file => file.Path,
@@ -1758,6 +1787,12 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                             LastWriteUtc = file.LastWriteUtc
                         },
                         StringComparer.OrdinalIgnoreCase);
+            }
+
+            reportProgress?.Invoke(
+                T("Refreshing remote baseline..."),
+                T("Writing remote comparison baseline."),
+                96);
 
             WorkshopJson.Write(WorkshopPaths.StateFile(mod.Path), state);
             Main.Logger.Info(
@@ -1780,8 +1815,10 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         LocalModInfo mod,
         WorkshopItemSummary item,
         IReadOnlyList<ulong> dependencies,
+        IReadOnlyList<WorkshopAdditionalPreview> additionalPreviews,
         IReadOnlyDictionary<string, WorkshopItemSummary> localized,
-        WorkshopMetadata localMetadata)
+        WorkshopMetadata localMetadata,
+        bool useLocalAdditionalPreviewBaseline)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -1793,7 +1830,11 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             ["dependencies"] = WorkshopFingerprint.Text(string.Join('\n', dependencies.Order())),
             ["gameVersions"] = WorkshopFingerprint.Text($"{localMetadata.MinBranch}\n{localMetadata.MaxBranch}"),
             ["preview"] = WorkshopFingerprint.File(WorkshopPaths.PreviewFile(mod.Path)),
-            ["additionalPreviews"] = WorkshopUploadPlanner.BuildAdditionalPreviewFingerprint(mod, localMetadata)
+            ["additionalPreviews"] = BuildRemoteAdditionalPreviewBaselineFingerprint(
+                mod,
+                localMetadata,
+                additionalPreviews,
+                useLocalAdditionalPreviewBaseline)
         };
 
         var installedPath = SteamWorkshopLookup.TryGetInstalledContentPath(item.Id);
@@ -1819,6 +1860,25 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         }
 
         return result;
+    }
+
+    private static string BuildRemoteAdditionalPreviewBaselineFingerprint(
+        LocalModInfo mod,
+        WorkshopMetadata localMetadata,
+        IReadOnlyList<WorkshopAdditionalPreview> additionalPreviews,
+        bool useLocalAdditionalPreviewBaseline)
+    {
+        if (useLocalAdditionalPreviewBaseline)
+            return WorkshopUploadPlanner.BuildAdditionalPreviewFingerprint(mod, localMetadata);
+
+        var remoteImages = additionalPreviews
+            .Where(preview => preview.PreviewType == EItemPreviewType.k_EItemPreviewType_Image)
+            .OrderBy(preview => preview.Index)
+            .Select(preview => $"{preview.Index}:{preview.OriginalFileName}:{preview.Url}")
+            .ToArray();
+        return remoteImages.Length == 0
+            ? WorkshopUploadPlanner.BuildAdditionalPreviewFingerprint(mod, localMetadata)
+            : WorkshopFingerprint.Text(string.Join('\n', remoteImages));
     }
 
     private static string NormalizeRemoteDescription(string description, MarkdownConversionOptions options)
@@ -1871,7 +1931,12 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 metadata.WorkshopItemId.Value,
                 defaultItem,
                 UpdateTaskOverlay);
-            await RefreshRemoteBaselineAsync(_selected, metadata.WorkshopItemId.Value, true, UpdateTaskOverlay);
+            await RefreshRemoteBaselineAsync(
+                _selected,
+                metadata.WorkshopItemId.Value,
+                true,
+                useLocalAdditionalPreviewBaseline: true,
+                reportProgress: UpdateTaskOverlay);
             var message = string.Format(T("Synced remote info from {0} ({1})."), defaultItem.Title,
                 defaultItem.Id) + (syncedLanguages.Count == 0 ? "" : $" {string.Join(", ", syncedLanguages)}");
             SetActivity(message);
@@ -1905,6 +1970,10 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             40);
         _title.Text = item.Title;
         await File.WriteAllTextAsync(WorkshopPaths.TitleFile(_selected.Path), item.Title);
+        reportProgress?.Invoke(
+            T("Applying remote info..."),
+            T("Converting remote description to Markdown."),
+            43);
         var markdownDescription = SteamBbCodeToMarkdown.Convert(item.Description, metadata.MarkdownConversion);
         if (!string.IsNullOrWhiteSpace(item.Description))
         {
@@ -1915,7 +1984,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         reportProgress?.Invoke(
             T("Applying remote info..."),
             T("Updating visibility and tag selections."),
-            48);
+            47);
         metadata.Title = item.Title;
         metadata.Description = MarkdownToSteamBbCode.Convert(markdownDescription, metadata.MarkdownConversion);
         if (!string.IsNullOrWhiteSpace(item.Visibility))
@@ -1940,22 +2009,22 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             reportProgress?.Invoke(
                 T("Applying remote info..."),
                 T("Downloading preview image."),
-                56);
-            await DownloadPreviewAsync(item.PreviewUrl);
+                52);
+            await DownloadPreviewAsync(item.PreviewUrl, reportProgress, 52, 58);
         }
 
         reportProgress?.Invoke(
             T("Applying remote info..."),
-            T("Downloading additional preview images."),
+            T("Requesting additional preview image list."),
             60);
-        metadata.AdditionalPreviewImages = await DownloadAdditionalPreviewsAsync(item.Id);
+        metadata.AdditionalPreviewImages = await DownloadAdditionalPreviewsAsync(item.Id, reportProgress, 60, 68);
         if (_additionalPreviewSummary != null)
             _additionalPreviewSummary.Text = FormatAdditionalPreviews(metadata);
 
         reportProgress?.Invoke(
             T("Applying remote info..."),
             T("Fetching Workshop dependencies."),
-            64);
+            70);
         var dependencies = await SteamWorkshopLookup.GetDependenciesAsync(item.Id);
         metadata.Dependencies = dependencies.Distinct().Order().ToList();
         _dependencyTitles.Clear();
@@ -1964,7 +2033,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             reportProgress?.Invoke(
                 T("Applying remote info..."),
                 string.Format(T("Fetching titles for {0} dependency item(s)."), metadata.Dependencies.Count),
-                69);
+                74);
             foreach (var dependency in await SteamWorkshopLookup.GetItemsAsync(metadata.Dependencies))
                 _dependencyTitles[dependency.Id] = dependency;
         }
@@ -1972,7 +2041,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         reportProgress?.Invoke(
             T("Applying remote info..."),
             T("Writing synced metadata."),
-            73);
+            78);
         RebuildDependencies(metadata);
         if (_dependencyPopup?.Visible == true)
             RebuildCurrentDependencyList();
@@ -1991,7 +2060,12 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             await ApplyRemoteInfoAsync(fullItem, UpdateTaskOverlay);
             await SyncRemoteLocalizedInfoAsync(fullItem.Id, fullItem, UpdateTaskOverlay);
             if (_selected != null)
-                await RefreshRemoteBaselineAsync(_selected, fullItem.Id, true, UpdateTaskOverlay);
+                await RefreshRemoteBaselineAsync(
+                    _selected,
+                    fullItem.Id,
+                    true,
+                    useLocalAdditionalPreviewBaseline: true,
+                    reportProgress: UpdateTaskOverlay);
             var message = string.Format(T("Synced remote info from {0} ({1})."), fullItem.Title, fullItem.Id);
             SetActivity(message);
             UpdateTaskOverlay(T("Remote sync complete."), T("Refreshing the editor with the synced values."), 100);
@@ -2074,26 +2148,42 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 WorkshopMetadataEditor.LoadOrCreate(_selected).MarkdownConversion));
     }
 
-    private async Task DownloadPreviewAsync(string url)
+    private async Task DownloadPreviewAsync(
+        string url,
+        Action<string, string, double>? reportProgress,
+        double startProgress,
+        double endProgress)
     {
         if (_selected == null)
             return;
 
-        using var response = await PreviewHttpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-        response.EnsureSuccessStatusCode();
-        await using var source = await response.Content.ReadAsStreamAsync();
-        var target = WorkshopPaths.PreviewFile(_selected.Path);
+        using var response = await GetPreviewResponseWithRetryAsync(
+            url,
+            T("main preview image"),
+            reportProgress,
+            startProgress);
+        var target = WorkshopPaths.PreviewWriteFile(_selected.Path);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        {
-            await using var destination = File.Create(target);
-            await source.CopyToAsync(destination);
-        }
+        reportProgress?.Invoke(
+            T("Applying remote info..."),
+            T("Optimizing main preview image."),
+            startProgress + ((endProgress - startProgress) * 0.65d));
+        await WorkshopPreviewImageProcessor.SaveOptimizedContentAsync(response.Content, target);
+        WorkshopPaths.DeleteLegacyPreviewFiles(_selected.Path);
 
+        reportProgress?.Invoke(
+            T("Applying remote info..."),
+            string.Format(T("Saved main preview image: {0}."), Path.GetFileName(target)),
+            endProgress);
         RefreshPreviewTexture(target);
         _previewStatus.Text = target;
     }
 
-    private async Task<List<string>> DownloadAdditionalPreviewsAsync(ulong itemId)
+    private async Task<List<string>> DownloadAdditionalPreviewsAsync(
+        ulong itemId,
+        Action<string, string, double>? reportProgress,
+        double startProgress,
+        double endProgress)
     {
         if (_selected == null)
             return [];
@@ -2109,24 +2199,104 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         foreach (var file in Directory.EnumerateFiles(dir))
             File.Delete(file);
 
-        var result = new List<string>();
-        foreach (var preview in imagePreviews)
+        if (imagePreviews.Length == 0)
         {
-            using var response = await PreviewHttpClient.GetAsync(
+            reportProgress?.Invoke(
+                T("Applying remote info..."),
+                T("No remote additional preview images were found."),
+                endProgress);
+            return [];
+        }
+
+        var result = new List<string>();
+        for (var index = 0; index < imagePreviews.Length; index++)
+        {
+            var preview = imagePreviews[index];
+            var itemStartProgress = startProgress + ((endProgress - startProgress) * index / imagePreviews.Length);
+            var itemEndProgress = startProgress + ((endProgress - startProgress) * (index + 1) / imagePreviews.Length);
+            using var response = await GetPreviewResponseWithRetryAsync(
                 preview.Url,
-                HttpCompletionOption.ResponseHeadersRead);
-            response.EnsureSuccessStatusCode();
-            await using var source = await response.Content.ReadAsStreamAsync();
+                string.Format(T("additional preview image {0} of {1}"), index + 1, imagePreviews.Length),
+                reportProgress,
+                itemStartProgress);
             var preferredName = string.IsNullOrWhiteSpace(preview.OriginalFileName)
-                ? $"preview-{preview.Index + 1}.png"
+                ? $"preview-{preview.Index + 1}{WorkshopPreviewImageProcessor.Extension}"
                 : preview.OriginalFileName;
             var fileName = CreateUniqueAdditionalPreviewFileName(dir, preferredName);
-            await using var destination = File.Create(Path.Combine(dir, fileName));
-            await source.CopyToAsync(destination);
+            reportProgress?.Invoke(
+                T("Applying remote info..."),
+                string.Format(T("Optimizing additional preview image {0} of {1}."), index + 1,
+                    imagePreviews.Length),
+                itemStartProgress + ((itemEndProgress - itemStartProgress) * 0.65d));
+            await WorkshopPreviewImageProcessor.SaveOptimizedContentAsync(
+                response.Content,
+                Path.Combine(dir, fileName));
             result.Add(fileName);
+            reportProgress?.Invoke(
+                T("Applying remote info..."),
+                string.Format(T("Saved additional preview image {0} of {1}: {2}."), index + 1,
+                    imagePreviews.Length,
+                    fileName),
+                itemEndProgress);
         }
 
         return result;
+    }
+
+    private static async Task<HttpResponseMessage> GetPreviewResponseWithRetryAsync(
+        string url,
+        string label,
+        Action<string, string, double>? reportProgress,
+        double progress)
+    {
+        for (var attempt = 1; attempt <= PreviewDownloadMaxAttempts; attempt++)
+        {
+            try
+            {
+                reportProgress?.Invoke(
+                    T("Applying remote info..."),
+                    string.Format(T("Downloading {0} (attempt {1}/{2})."), label, attempt,
+                        PreviewDownloadMaxAttempts),
+                    progress);
+                var response = await PreviewHttpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+                if (IsRetryableStatusCode(response) && attempt < PreviewDownloadMaxAttempts)
+                {
+                    Main.Logger.Warn(
+                        $"[Audit] Preview image download returned retryable status. Label={label}, Attempt={attempt}, Status={(int)response.StatusCode} {response.StatusCode}.");
+                    response.Dispose();
+                    await Task.Delay(PreviewDownloadRetryDelay(attempt));
+                    continue;
+                }
+
+                response.EnsureSuccessStatusCode();
+                return response;
+            }
+            catch (Exception ex) when (IsRetryablePreviewDownloadException(ex) &&
+                                       attempt < PreviewDownloadMaxAttempts)
+            {
+                Main.Logger.Warn(
+                    $"[Audit] Preview image download failed; retrying. Label={label}, Attempt={attempt}, Error={ex.Message}");
+                await Task.Delay(PreviewDownloadRetryDelay(attempt));
+            }
+        }
+
+        throw new InvalidOperationException($"Failed to download {label} after {PreviewDownloadMaxAttempts} attempts.");
+    }
+
+    private static bool IsRetryableStatusCode(HttpResponseMessage response)
+    {
+        var code = (int)response.StatusCode;
+        return code == 408 || code == 429 || code >= 500;
+    }
+
+    private static bool IsRetryablePreviewDownloadException(Exception ex)
+    {
+        return ex is HttpRequestException or IOException or TaskCanceledException;
+    }
+
+    private static TimeSpan PreviewDownloadRetryDelay(int attempt)
+    {
+        return TimeSpan.FromMilliseconds(600 * attempt);
     }
 
     private void OpenDependencyPopup()
@@ -2207,16 +2377,17 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             FileMode = FileDialog.FileModeEnum.OpenFile,
             Access = FileDialog.AccessEnum.Filesystem,
             Title = T("Import Preview"),
-            Filters = ["*.png ; PNG", "*.jpg, *.jpeg ; JPEG"]
+            Filters = ["*.png ; PNG", "*.jpg, *.jpeg ; JPEG", "*.webp ; WEBP"]
         };
         AddChild(dialog);
         dialog.FileSelected += source =>
         {
             try
             {
-                var target = WorkshopPaths.PreviewFile(_selected.Path);
+                var target = WorkshopPaths.PreviewWriteFile(_selected.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                SavePreviewAsPng(source, target);
+                WorkshopPreviewImageProcessor.SaveOptimizedFile(source, target);
+                WorkshopPaths.DeleteLegacyPreviewFiles(_selected.Path);
                 RefreshPreviewTexture(target);
                 _previewStatus.Text = target;
                 SaveDraftAndRefreshChangedSlots("preview");
@@ -2228,17 +2399,6 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         };
         dialog.Canceled += dialog.QueueFree;
         dialog.PopupCentered(new Vector2I(900, 620));
-    }
-
-    private static void SavePreviewAsPng(string source, string target)
-    {
-        var image = Image.LoadFromFile(source);
-        if (image == null || image.IsEmpty())
-            throw new InvalidOperationException($"Failed to load preview image: {source}");
-
-        var error = image.SavePng(target);
-        if (error != Error.Ok)
-            throw new InvalidOperationException($"Failed to save preview image '{target}': {error}");
     }
 
     private static bool IsPngFile(string path)
@@ -2340,7 +2500,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             FileMode = FileDialog.FileModeEnum.OpenFile,
             Access = FileDialog.AccessEnum.Filesystem,
             Title = T("Import Additional Preview"),
-            Filters = ["*.png ; PNG", "*.jpg, *.jpeg ; JPEG"]
+            Filters = ["*.png ; PNG", "*.jpg, *.jpeg ; JPEG", "*.webp ; WEBP"]
         };
         AddChild(dialog);
         dialog.FileSelected += source =>
@@ -2354,7 +2514,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
                 var dir = WorkshopPaths.AdditionalPreviewsDirectory(_selected.Path);
                 Directory.CreateDirectory(dir);
                 var fileName = CreateUniqueAdditionalPreviewFileName(dir, source);
-                File.Copy(source, Path.Combine(dir, fileName));
+                WorkshopPreviewImageProcessor.SaveOptimizedFile(source, Path.Combine(dir, fileName));
                 metadata.AdditionalPreviewImages.Add(fileName);
                 SaveAdditionalPreviewMetadata(metadata);
                 RebuildAdditionalPreviewPopup();
@@ -2423,19 +2583,15 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
 
     private static string CreateUniqueAdditionalPreviewFileName(string directory, string source)
     {
-        var extension = Path.GetExtension(source);
-        if (!extension.Equals(".png", StringComparison.OrdinalIgnoreCase) &&
-            !extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
-            !extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
-            extension = ".png";
-
         var stem = WorkshopPaths.NormalizeAdditionalPreviewFileName(Path.GetFileNameWithoutExtension(source));
         if (string.IsNullOrWhiteSpace(stem))
             stem = "preview";
 
         for (var index = 0;; index++)
         {
-            var fileName = index == 0 ? $"{stem}{extension}" : $"{stem}-{index + 1}{extension}";
+            var fileName = index == 0
+                ? $"{stem}{WorkshopPreviewImageProcessor.Extension}"
+                : $"{stem}-{index + 1}{WorkshopPreviewImageProcessor.Extension}";
             if (!File.Exists(Path.Combine(directory, fileName)))
                 return fileName;
         }

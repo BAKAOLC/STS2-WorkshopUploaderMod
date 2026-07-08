@@ -9,7 +9,8 @@ internal static class WorkshopPaths
     private const string StateFileName = "state.workshop";
     private const string LegacyMetadataFileName = "workshop.json";
     private const string LegacyStateFileName = "state.json";
-    private const string PreviewFileName = "preview.png";
+    private const string PreviewFileName = "preview.jpg";
+    private const string LegacyPreviewFileName = "preview.png";
     private const string AdditionalPreviewsDirectoryName = "additional_previews";
     public const string PlaceholderPreviewResourceName = "STS2WorkshopUploader.Data.workshop_placeholder.png";
     public const string TitleFileName = "title.txt";
@@ -68,7 +69,22 @@ internal static class WorkshopPaths
 
     public static string PreviewFile(string modPath)
     {
+        var preferred = PreviewWriteFile(modPath);
+        var legacy = Path.Combine(RecordDirectory(modPath), LegacyPreviewFileName);
+        return File.Exists(preferred) || !File.Exists(legacy) ? preferred : legacy;
+    }
+
+    public static string PreviewWriteFile(string modPath)
+    {
         return Path.Combine(RecordDirectory(modPath), PreviewFileName);
+    }
+
+    public static void DeleteLegacyPreviewFiles(string modPath)
+    {
+        var preferred = PreviewWriteFile(modPath);
+        var legacy = Path.Combine(RecordDirectory(modPath), LegacyPreviewFileName);
+        if (!string.Equals(preferred, legacy, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy))
+            File.Delete(legacy);
     }
 
     public static string AdditionalPreviewsDirectory(string modPath)
@@ -86,7 +102,7 @@ internal static class WorkshopPaths
         var name = Path.GetFileName(fileName);
         foreach (var invalid in Path.GetInvalidFileNameChars())
             name = name.Replace(invalid, '_');
-        return string.IsNullOrWhiteSpace(name) ? "preview.png" : name;
+        return string.IsNullOrWhiteSpace(name) ? "preview.jpg" : name;
     }
 
     public static string TitleFile(string modPath)

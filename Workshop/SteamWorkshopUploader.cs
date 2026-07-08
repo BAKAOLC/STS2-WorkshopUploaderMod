@@ -114,7 +114,10 @@ internal static class SteamWorkshopUploader
 
         var previewPath = WorkshopPaths.PreviewFile(plan.Mod.Path);
         if (metadata.Update.Preview && plan.Changed("preview") && File.Exists(previewPath))
+        {
+            WorkshopPreviewImageProcessor.EnsureUploadable(previewPath);
             Touch(SteamUGC.SetItemPreview(handle, previewPath), "preview", "preview");
+        }
 
         if (metadata.Update.AdditionalPreviews && plan.Changed("additionalPreviews"))
         {
@@ -257,6 +260,7 @@ internal static class SteamWorkshopUploader
 
         for (var index = 0; index < files.Length; index++)
         {
+            WorkshopPreviewImageProcessor.EnsureUploadable(files[index]);
             var ok = index < existing.Count
                 ? SteamUGC.UpdateItemPreviewFile(handle, (uint)index, files[index])
                 : SteamUGC.AddItemPreviewFile(handle, files[index], EItemPreviewType.k_EItemPreviewType_Image);
