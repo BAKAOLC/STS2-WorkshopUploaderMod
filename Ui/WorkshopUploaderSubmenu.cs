@@ -1823,7 +1823,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
 
     private static string NormalizeRemoteDescription(string description, MarkdownConversionOptions options)
     {
-        return MarkdownToSteamBbCode.Convert(SteamBbCodeToMarkdown.Convert(description, options), options);
+        return WorkshopRemoteText.NormalizeDescriptionForFingerprint(description, options);
     }
 
     private async Task SyncBoundWorkshopAsync()

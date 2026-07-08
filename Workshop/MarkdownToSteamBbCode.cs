@@ -210,7 +210,7 @@ internal static partial class MarkdownToSteamBbCode
     {
         var label = RenderInline(link, options).Trim();
         if (string.IsNullOrWhiteSpace(link.Url))
-            return label;
+            return $"[{label}]";
 
         return $"[url={EscapeUrl(link.Url)}]{label}[/url]";
     }
@@ -307,16 +307,7 @@ internal static partial class MarkdownToSteamBbCode
 
     private static string EscapeBrackets(string text)
     {
-        var builder = new StringBuilder(text.Length);
-        foreach (var c in text)
-            builder.Append(c switch
-            {
-                '[' => "[lb]",
-                ']' => "[rb]",
-                _ => c
-            });
-
-        return builder.ToString();
+        return text;
     }
 
     private static string NormalizeLineEndings(string text)

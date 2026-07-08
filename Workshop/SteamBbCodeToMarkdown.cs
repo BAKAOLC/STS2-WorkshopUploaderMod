@@ -76,20 +76,6 @@ internal static class SteamBbCodeToMarkdown
                 continue;
             }
 
-            if (tag.Name.Equals("lb", StringComparison.OrdinalIgnoreCase))
-            {
-                AppendText(Current(stack), "[");
-                index = close + 1;
-                continue;
-            }
-
-            if (tag.Name.Equals("rb", StringComparison.OrdinalIgnoreCase))
-            {
-                AppendText(Current(stack), "]");
-                index = close + 1;
-                continue;
-            }
-
             if (tag.IsListItem)
             {
                 StartListItem(stack);
@@ -521,8 +507,6 @@ internal static class SteamBbCodeToMarkdown
     private static string DecodeEscapes(string text)
     {
         return text
-            .Replace("[lb]", "[", StringComparison.OrdinalIgnoreCase)
-            .Replace("[rb]", "]", StringComparison.OrdinalIgnoreCase)
             .Replace("&#91;", "[", StringComparison.Ordinal)
             .Replace("&#93;", "]", StringComparison.Ordinal);
     }
