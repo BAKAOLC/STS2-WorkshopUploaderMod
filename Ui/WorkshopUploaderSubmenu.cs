@@ -3221,7 +3221,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         var files = StagingBuilder.EnumerateIncludedFiles(mod, metadata);
         var state = WorkshopJson.Read<WorkshopUploadState>(WorkshopPaths.StateFile(mod.Path)) ??
                     new WorkshopUploadState();
-        var reference = BuildContentReference(metadata, state);
+        var reference = BuildContentReference(state);
         var currentByPath = files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
         var deletedFiles = reference.Files.Keys
             .Where(path => !currentByPath.ContainsKey(path))
@@ -3337,36 +3337,10 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
     }
 
     private (Dictionary<string, ContentPackageFileState> Files, string Label) BuildContentReference(
-        WorkshopMetadata metadata,
         WorkshopUploadState state)
     {
-        var itemId = metadata.WorkshopItemId ?? state.WorkshopItemId;
-        if (itemId is > 0)
-        {
-            var installedPath = SteamWorkshopLookup.TryGetInstalledContentPath(itemId.Value);
-            if (!string.IsNullOrWhiteSpace(installedPath))
-            {
-                var remoteFiles = StagingBuilder.EnumerateDirectoryFiles(installedPath)
-                    .ToDictionary(
-                        file => file.Path,
-                        file => new ContentPackageFileState
-                        {
-                            Hash = file.Hash,
-                            Size = file.Size,
-                            LastWriteUtc = file.LastWriteUtc
-                        },
-                        StringComparer.OrdinalIgnoreCase);
-                return (remoteFiles,
-                    string.Format(T("Comparing with installed Workshop copy: {0}"),
-                        WorkshopPaths.DisplayPath(installedPath)));
-            }
-        }
-
-        var label = itemId is > 0
-            ? T("Installed Workshop copy was not found. Comparing with last uploaded record instead.")
-            : T("Comparing with last uploaded record.");
         return (new Dictionary<string, ContentPackageFileState>(state.ContentFiles, StringComparer.OrdinalIgnoreCase),
-            label);
+            T("Comparing with last uploaded record."));
     }
 
     private void AddRow(
