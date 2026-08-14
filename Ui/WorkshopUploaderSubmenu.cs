@@ -1371,11 +1371,7 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             if (serial != _permissionCheckSerial)
                 return;
 
-            _canUploadBoundItem = permission.CanEdit;
-            _permissionStatus.Text = permission.CanEdit
-                ? T("Current Steam account can edit this Workshop item.")
-                : T("Current Steam account cannot edit this Workshop item.");
-            UpdateUploadPermissionControls();
+            ApplyUploadPermission(permission);
         }
         catch (Exception ex)
         {
@@ -1400,16 +1396,8 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
         try
         {
             var permission = await SteamWorkshopLookup.GetEditPermissionAsync(itemId.Value);
-            _canUploadBoundItem = permission.CanEdit;
-            _permissionStatus.Text = permission.CanEdit
-                ? T("Current Steam account can edit this Workshop item.")
-                : T("Current Steam account cannot edit this Workshop item.");
-            UpdateUploadPermissionControls();
-            if (permission.CanEdit)
-                return true;
-
-            ShowErrorToast(T("Current Steam account cannot edit this Workshop item."), T("Upload failed"));
-            return false;
+            ApplyUploadPermission(permission);
+            return true;
         }
         catch (Exception ex)
         {
@@ -1420,6 +1408,16 @@ internal sealed partial class WorkshopUploaderSubmenu : NSubmenu
             ShowErrorToast(T("Upload failed. See log for details."), T("Upload failed"));
             return false;
         }
+    }
+
+    private void ApplyUploadPermission(WorkshopEditPermission permission)
+    {
+        _canUploadBoundItem = true;
+        _permissionStatus.Text = permission.IsOwner
+            ? T("Current Steam account owns this Workshop item and can edit it.")
+            : T(
+                "Current Steam account is not the item owner. If it has collaborator edit permission, Steam will verify it during upload.");
+        UpdateUploadPermissionControls();
     }
 
     private async Task<bool> EnsureWorkshopLegalAgreementAcceptedAsync()

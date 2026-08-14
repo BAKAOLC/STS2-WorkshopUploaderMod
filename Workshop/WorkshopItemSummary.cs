@@ -16,7 +16,7 @@ internal sealed record WorkshopEditPermission(
     ulong ItemId,
     ulong OwnerSteamId,
     ulong CurrentSteamId,
-    bool CanEdit);
+    bool IsOwner);
 
 internal sealed record WorkshopAdditionalPreview(
     int Index,
