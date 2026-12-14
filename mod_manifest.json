@@ -4,7 +4,7 @@
   "name": "Workshop Uploader",
   "author": "OLC",
   "description": "In-game Steam Workshop manager and uploader for local Slay the Spire 2 mod workspaces.",
-  "version": "0.1.18",
+  "version": "0.2.0",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": false,
@@ -12,7 +12,7 @@
   "dependencies": [
     {
       "id": "STS2-RitsuLib",
-      "min_version": "0.4.29"
+      "min_version": "0.6.22"
     }
   ]
 }

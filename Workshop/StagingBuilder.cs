@@ -65,7 +65,7 @@ internal static class StagingBuilder
             WorkshopFingerprint.File(file));
     }
 
-    private static bool ShouldExclude(string root, string path, IReadOnlyList<string> configuredExcludes)
+    internal static bool ShouldExclude(string root, string path, IReadOnlyList<string> configuredExcludes)
     {
         var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
         var segments = rel.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -79,6 +79,23 @@ internal static class StagingBuilder
         if (fileName.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".user", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        foreach (var pattern in configuredExcludes)
+            if (MatchesPattern(rel, segments, pattern))
+                return true;
+
+        return false;
+    }
+
+    internal static bool ShouldExcludeDirectory(string root, string directoryPath, IReadOnlyList<string> configuredExcludes)
+    {
+        var rel = Path.GetRelativePath(root, directoryPath).Replace('\\', '/');
+        if (string.IsNullOrEmpty(rel) || rel == ".")
+            return false;
+
+        var segments = rel.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Any(IsDefaultExcludedDirectory))
             return true;
 
         foreach (var pattern in configuredExcludes)

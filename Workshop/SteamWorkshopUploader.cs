@@ -32,7 +32,21 @@ internal static class SteamWorkshopUploader
         plan.State.WorkshopItemId = item.m_PublishedFileId;
         UpdateUploadedFingerprints(plan, uploadedFingerprintKeys);
         if (mainUpdate.ContentSubmitted)
+        {
             plan.State.ContentFiles = CreateContentFileState(plan.ContentFiles);
+            plan.State.UploadedContentKey = mainUpdate.UploadedContentKey;
+            plan.State.LastReview = null;
+        }
+
+        if (uploadedFingerprintKeys.Contains("preview"))
+        {
+            plan.State.SyncedPreviewUrl = null;
+            plan.State.SyncedPreviewFileName = null;
+            plan.State.SyncedPreviewHash = null;
+        }
+
+        if (uploadedFingerprintKeys.Contains("additionalPreviews"))
+            plan.State.SyncedAdditionalPreviews.Clear();
         plan.State.LastUploadedUtc = DateTimeOffset.UtcNow;
         plan.Metadata.WorkshopItemId = item.m_PublishedFileId;
         WorkshopJson.Write(WorkshopPaths.StateFile(plan.Mod.Path), plan.State);
@@ -41,7 +55,9 @@ internal static class SteamWorkshopUploader
         var changed = plan.ChangedKeys.Count == 0 ? "no changed fields" : string.Join(", ", plan.ChangedKeys.Order());
         return new WorkshopUploadResult(
             $"Uploaded item {item.m_PublishedFileId}; main update: {mainUpdate.Summary}; changed: {changed}",
-            mainUpdate.RequiresGameVersionConfirmation);
+            mainUpdate.RequiresGameVersionConfirmation,
+            mainUpdate.ContentSubmitted,
+            mainUpdate.UploadedContentKey);
     }
 
     private static async Task<PublishedFileId_t> ResolveWorkshopItem(WorkshopUploadPlan plan)
@@ -88,6 +104,7 @@ internal static class SteamWorkshopUploader
         var submittedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var touched = false;
         var contentSubmitted = false;
+        string? uploadedContentKey = null;
 
         if (metadata.Update.Title && plan.Changed("title") && metadata.Title != null)
             Touch(SteamUGC.SetItemTitle(handle, metadata.Title), "title", "title");
@@ -103,7 +120,9 @@ internal static class SteamWorkshopUploader
 
         if (plan.WillUploadContent)
         {
-            Touch(SteamUGC.SetItemContent(handle, plan.StagingPath), "content", "content");
+            var stagingPath = plan.StagingPath!;
+            uploadedContentKey = await Task.Run(() => WorkshopReviewContentKey.FromDirectory(stagingPath).Key);
+            Touch(SteamUGC.SetItemContent(handle, stagingPath), "content", "content");
             if (ShouldUpdateGameVersions(metadata))
                 Touch(
                     SteamUGC.SetRequiredGameVersions(handle, metadata.MinBranch ?? "", metadata.MaxBranch ?? ""),
@@ -132,7 +151,8 @@ internal static class SteamWorkshopUploader
         {
             Main.Logger.Info(
                 $"[Audit] Main Workshop update skipped. ItemId={item.m_PublishedFileId}, ChangedKeys={FormatKeys(plan.ChangedKeys)}.");
-            return new MainUpdateResult("skipped", false, false, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            return new MainUpdateResult("skipped", false, false, null,
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
 
         Main.Logger.Info(
@@ -153,6 +173,7 @@ internal static class SteamWorkshopUploader
                         : "submitted; Steam returned timeout but remote metadata matches",
                     contentSubmitted,
                     submittedKeys.Contains("gameVersions"),
+                    uploadedContentKey,
                     submittedKeys);
 
             throw new InvalidOperationException($"Workshop update failed: {update.m_eResult}");
@@ -167,6 +188,7 @@ internal static class SteamWorkshopUploader
             changelogOnly ? "changelog submitted" : "submitted",
             contentSubmitted,
             submittedKeys.Contains("gameVersions"),
+            uploadedContentKey,
             submittedKeys);
 
         void Touch(bool ok, string field, string key)
@@ -547,9 +569,12 @@ internal static class SteamWorkshopUploader
         string Summary,
         bool ContentSubmitted,
         bool RequiresGameVersionConfirmation,
+        string? UploadedContentKey,
         IReadOnlySet<string> SubmittedFingerprintKeys);
 }
 
 internal sealed record WorkshopUploadResult(
     string Message,
-    bool RequiresGameVersionConfirmation);
+    bool RequiresGameVersionConfirmation,
+    bool ContentSubmitted,
+    string? UploadedContentKey);

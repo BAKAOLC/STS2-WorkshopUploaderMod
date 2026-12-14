@@ -9,8 +9,7 @@ internal static class WorkshopPaths
     private const string StateFileName = "state.workshop";
     private const string LegacyMetadataFileName = "workshop.json";
     private const string LegacyStateFileName = "state.json";
-    private const string PreviewFileName = "preview.jpg";
-    private const string LegacyPreviewFileName = "preview.png";
+    private static readonly string[] PreviewExtensions = [".gif", ".png", ".jpg", ".jpeg"];
     private const string AdditionalPreviewsDirectoryName = "additional_previews";
     public const string PlaceholderPreviewResourceName = "STS2WorkshopUploader.Data.workshop_placeholder.png";
     public const string TitleFileName = "title.txt";
@@ -67,24 +66,92 @@ internal static class WorkshopPaths
         File.Move(oldPath, newPath);
     }
 
+    public static string PreviewFileForExtension(string modPath, string extension)
+    {
+        return Path.Combine(RecordDirectory(modPath), $"preview{NormalizePreviewExtension(extension)}");
+    }
+
+    public static string DefaultPlaceholderPreviewFile(string modPath)
+    {
+        return PreviewFileForExtension(modPath, ".png");
+    }
+
     public static string PreviewFile(string modPath)
     {
-        var preferred = PreviewWriteFile(modPath);
-        var legacy = Path.Combine(RecordDirectory(modPath), LegacyPreviewFileName);
-        return File.Exists(preferred) || !File.Exists(legacy) ? preferred : legacy;
+        var recordDir = RecordDirectory(modPath);
+        string? bestPath = null;
+        var bestTimestamp = DateTime.MinValue;
+        var hasTimestamp = false;
+
+        foreach (var extension in PreviewExtensions)
+        {
+            var candidate = Path.Combine(recordDir, $"preview{extension}");
+            if (!File.Exists(candidate))
+                continue;
+
+            if (bestPath == null)
+            {
+                bestPath = candidate;
+                continue;
+            }
+
+            if (!hasTimestamp)
+            {
+                bestTimestamp = File.GetLastWriteTimeUtc(bestPath);
+                hasTimestamp = true;
+            }
+
+            var timestamp = File.GetLastWriteTimeUtc(candidate);
+            if (timestamp > bestTimestamp)
+            {
+                bestPath = candidate;
+                bestTimestamp = timestamp;
+            }
+        }
+
+        return bestPath ?? DefaultPlaceholderPreviewFile(modPath);
     }
 
     public static string PreviewWriteFile(string modPath)
     {
-        return Path.Combine(RecordDirectory(modPath), PreviewFileName);
+        return PreviewFileForExtension(modPath, ".jpg");
+    }
+
+    public static void DeleteOtherPreviewFiles(string modPath, string keepPath)
+    {
+        var recordDir = RecordDirectory(modPath);
+        var fullKeepPath = string.IsNullOrWhiteSpace(keepPath) ? string.Empty : Path.GetFullPath(keepPath);
+
+        foreach (var extension in PreviewExtensions)
+        {
+            var candidate = Path.Combine(recordDir, $"preview{extension}");
+            if (!File.Exists(candidate))
+                continue;
+
+            var fullCandidate = Path.GetFullPath(candidate);
+            if (!string.Equals(fullCandidate, fullKeepPath, StringComparison.OrdinalIgnoreCase))
+                File.Delete(candidate);
+        }
     }
 
     public static void DeleteLegacyPreviewFiles(string modPath)
     {
-        var preferred = PreviewWriteFile(modPath);
-        var legacy = Path.Combine(RecordDirectory(modPath), LegacyPreviewFileName);
-        if (!string.Equals(preferred, legacy, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy))
-            File.Delete(legacy);
+        DeleteOtherPreviewFiles(modPath, PreviewWriteFile(modPath));
+    }
+
+    private static string NormalizePreviewExtension(string? extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension))
+            return ".png";
+
+        var normalized = extension.Trim().ToLowerInvariant();
+        if (!normalized.StartsWith('.'))
+            normalized = $".{normalized}";
+
+        if (normalized == ".")
+            return ".png";
+
+        return normalized == ".jpeg" ? ".jpg" : normalized;
     }
 
     public static string AdditionalPreviewsDirectory(string modPath)

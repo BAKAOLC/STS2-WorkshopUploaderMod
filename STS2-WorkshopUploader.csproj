@@ -25,9 +25,10 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="ILRepack" Version="2.0.46" PrivateAssets="all"/>
         <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="all"/>
-        <PackageReference Include="Markdig" Version="0.37.0"/>
-        <PackageReference Include="STS2.RitsuLib" Version="0.4.29"/>
+        <PackageReference Include="Markdig" Version="0.37.0" PrivateAssets="all"/>
+        <PackageReference Include="STS2.RitsuLib" Version="0.6.22"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -47,15 +48,35 @@
         <EmbeddedResource Include="Data\workshop_placeholder.png"/>
     </ItemGroup>
 
-    <Target Name="Copy Mod" AfterTargets="PostBuildEvent">
+    <Target Name="RepackMarkdig" AfterTargets="Build">
+        <PropertyGroup>
+            <_RepackOutputDir>$(TargetDir)repacked\</_RepackOutputDir>
+            <_RepackOutputAssembly>$(_RepackOutputDir)$(TargetFileName)</_RepackOutputAssembly>
+            <_TargetDirNoSlash>$([System.IO.Path]::GetDirectoryName('$(TargetPath)'))</_TargetDirNoSlash>
+        </PropertyGroup>
+        <ItemGroup>
+            <_MarkdigAssembly Include="@(ReferencePath)" Condition="'%(Filename)' == 'Markdig'"/>
+            <_RepackSearchDirRaw Include="@(ReferencePath->'%(FullPath)')"/>
+            <_RepackSearchDir Include="$([System.IO.Path]::GetDirectoryName('%(Identity)'))" Condition="'%(_RepackSearchDirRaw.Identity)' != ''"/>
+            <_RepackSearchDir Include="$(_TargetDirNoSlash)"/>
+        </ItemGroup>
+        <RemoveDuplicates Inputs="@(_RepackSearchDir)">
+            <Output TaskParameter="Filtered" ItemName="_UniqueRepackSearchDir"/>
+        </RemoveDuplicates>
+        <PropertyGroup>
+            <_RepackLibArgs>@(_UniqueRepackSearchDir->'/lib:"%(Identity)"', ' ')</_RepackLibArgs>
+        </PropertyGroup>
+        <Error Condition="'@(_MarkdigAssembly)' == ''" Text="Could not locate Markdig.dll to merge via ILRepack."/>
+        <MakeDir Directories="$(_RepackOutputDir)"/>
+        <Message Text="Merging Markdig into $(TargetFileName) via ILRepack..." Importance="high"/>
+        <Exec Command="&quot;$(ILRepack)&quot; /internalize /ndebug /parallel $(_RepackLibArgs) /out:&quot;$(_RepackOutputAssembly)&quot; &quot;$(TargetPath)&quot; &quot;@(_MarkdigAssembly)&quot;"/>
+    </Target>
+
+    <Target Name="Copy Mod" AfterTargets="RepackMarkdig">
         <Message Text="Copying mod to Slay the Spire 2 mods folder..." Importance="high"/>
         <MakeDir Directories="$(Sts2Dir)\mods\$(MSBuildProjectName)\"/>
-        <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(Sts2Dir)\mods\$(MSBuildProjectName)\"/>
-        <ItemGroup>
-            <ModRuntimeDependency Include="@(ReferenceCopyLocalPaths)"
-                                  Condition="'%(Filename)' == 'Markdig' or '%(Filename)' == 'System.IO.Hashing'"/>
-        </ItemGroup>
-        <Copy SourceFiles="@(ModRuntimeDependency)" DestinationFolder="$(Sts2Dir)\mods\$(MSBuildProjectName)\"/>
+        <Delete Files="$(Sts2Dir)\mods\$(MSBuildProjectName)\Markdig.dll;$(Sts2Dir)\mods\$(MSBuildProjectName)\System.IO.Hashing.dll"/>
+        <Copy SourceFiles="$(TargetDir)repacked\$(TargetFileName)" DestinationFolder="$(Sts2Dir)\mods\$(MSBuildProjectName)\"/>
         <Copy SourceFiles="$(MSBuildProjectDirectory)\mod_manifest.json" DestinationFolder="$(Sts2Dir)\mods\$(MSBuildProjectName)\"/>
     </Target>
 </Project>

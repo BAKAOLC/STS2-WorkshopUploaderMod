@@ -14,12 +14,14 @@ Core features:
 - Bind or unbind a local mod to a Steam Workshop item.
 - Create uploads for new Workshop items.
 - Upload metadata only, or upload content and metadata together.
-- Edit title, description, tags, visibility, dependencies, main and additional preview images, game version
+- Edit title, description, tags, visibility, dependencies, main and additional preview images (including PNG, JPG, and animated GIF previews with optional user-initiated JPG optimization), game version
   requirements, and changelog.
 - Manage localized title and description files.
 - Convert Markdown descriptions and changelogs to Steam BBCode.
 - Compare local metadata and package file state against the stored upload baseline.
+- Check MegaCrit Workshop review status (individually or in bulk across bound mods) and view [MegaCrit STS2 Mod Rules](https://megacrit.com/sts2-mod-rules/).
 - Check Steam Workshop legal agreement status before uploading.
+- Full in-game UI localization for all 17 languages supported by Slay the Spire 2.
 
 ## Game Version Range
 
@@ -64,7 +66,7 @@ These tags are converted to the corresponding Steam BBCode tags, for example `[u
 
 - Slay the Spire 2
 - Steam client running with a user that can access Steam Workshop
-- RitsuLib `0.4.29` or newer
+- RitsuLib `0.6.22` or newer
 
 The mod manifest depends on `STS2-RitsuLib`, and the project references the `STS2.RitsuLib` NuGet package.
 
