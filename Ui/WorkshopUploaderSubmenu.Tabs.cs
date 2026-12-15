@@ -19,7 +19,7 @@ internal sealed partial class WorkshopUploaderSubmenu
 
         // Card 1: Compact Language, Visibility & Title header card
         var (basicCard, basicBody) = WorkshopUiTheme.CreateCard(10, 8);
-        basicBody.AddThemeConstantOverride("separation", 6);
+        basicBody.AddThemeConstantOverride("separation", 8);
 
         var topGrid = new GridContainer
         {
@@ -30,15 +30,10 @@ internal sealed partial class WorkshopUploaderSubmenu
         topGrid.AddThemeConstantOverride("h_separation", 14);
         topGrid.AddThemeConstantOverride("v_separation", 4);
 
-        // Left: Text Language
-        var langCol = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        langCol.AddThemeConstantOverride("separation", 4);
+        // Row 1 Col 1: Text Language header
         var langHeader = new HBoxContainer
         {
+            CustomMinimumSize = new Vector2(0f, 28f),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             Alignment = BoxContainer.AlignmentMode.Center,
             MouseFilter = MouseFilterEnum.Ignore
@@ -46,9 +41,23 @@ internal sealed partial class WorkshopUploaderSubmenu
         langHeader.AddThemeConstantOverride("separation", 6);
         langHeader.AddChild(WorkshopUiTheme.CreateStrongLabel(T("Text language")));
         langHeader.AddChild(CreateChangeBadge("localized"));
-        langHeader.AddChild(WorkshopUiTheme.CreateCompactButton(T("Manage Languages"), OpenLanguageModal, 0f, 26f));
-        langCol.AddChild(langHeader);
+        langHeader.AddChild(WorkshopUiTheme.CreateCompactButton(T("Manage Languages"), OpenLanguageModal, 0f, 28f));
+        topGrid.AddChild(langHeader);
 
+        // Row 1 Col 2: Visibility header (aligned identically with Row 1 Col 1)
+        var visHeader = new HBoxContainer
+        {
+            CustomMinimumSize = new Vector2(0f, 28f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        visHeader.AddThemeConstantOverride("separation", 6);
+        visHeader.AddChild(WorkshopUiTheme.CreateStrongLabel(T("Visibility")));
+        visHeader.AddChild(CreateFieldUpdateControls("visibility"));
+        topGrid.AddChild(visHeader);
+
+        // Row 2 Col 1: Text Language dropdown
         _metadataLanguageSelect = WorkshopUiTheme.CreateDropdown(GetMetadataLanguageChoices(mod), _metadataLanguage,
             language =>
             {
@@ -60,28 +69,10 @@ internal sealed partial class WorkshopUploaderSubmenu
                 LoadLanguageText();
                 RefreshChangeBadge("title");
                 RefreshChangeBadge("description");
-            }, 200f, 32f);
-        langCol.AddChild(_metadataLanguageSelect);
-        topGrid.AddChild(langCol);
+            }, 200f, 40f);
+        topGrid.AddChild(_metadataLanguageSelect);
 
-        // Right: Visibility
-        var visCol = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        visCol.AddThemeConstantOverride("separation", 4);
-        var visHeader = new HBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            Alignment = BoxContainer.AlignmentMode.Center,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        visHeader.AddThemeConstantOverride("separation", 6);
-        visHeader.AddChild(WorkshopUiTheme.CreateStrongLabel(T("Visibility")));
-        visHeader.AddChild(CreateFieldUpdateControls("visibility"));
-        visCol.AddChild(visHeader);
-
+        // Row 2 Col 2: Visibility dropdown (aligned identically with Row 2 Col 1)
         _visibility = WorkshopUiTheme.CreateDropdown(
             [
                 ("private", T("Private")),
@@ -96,9 +87,8 @@ internal sealed partial class WorkshopUploaderSubmenu
                 SaveDraftAndRefreshChangedSlots("visibility");
             },
             160f,
-            32f);
-        visCol.AddChild(_visibility);
-        topGrid.AddChild(visCol);
+            40f);
+        topGrid.AddChild(_visibility);
         basicBody.AddChild(topGrid);
 
         // Title full-width row
@@ -110,6 +100,7 @@ internal sealed partial class WorkshopUploaderSubmenu
         titleCol.AddThemeConstantOverride("separation", 4);
         var titleHeader = new HBoxContainer
         {
+            CustomMinimumSize = new Vector2(0f, 28f),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             Alignment = BoxContainer.AlignmentMode.Center,
             MouseFilter = MouseFilterEnum.Ignore
@@ -120,7 +111,7 @@ internal sealed partial class WorkshopUploaderSubmenu
         titleCol.AddChild(titleHeader);
 
         _title = WorkshopUiTheme.CreateLineEdit(ReadText(WorkshopPaths.TitleFile(mod.Path), metadata.Title ?? mod.Name),
-            T("Title"), 120f, 32f);
+            T("Title"), 120f, 34f);
         TrackDraftChanges(_title, "title");
         titleCol.AddChild(_title);
         basicBody.AddChild(titleCol);
@@ -134,6 +125,7 @@ internal sealed partial class WorkshopUploaderSubmenu
 
         var descHeader = new HBoxContainer
         {
+            CustomMinimumSize = new Vector2(0f, 28f),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             Alignment = BoxContainer.AlignmentMode.Center,
             MouseFilter = MouseFilterEnum.Ignore
@@ -153,7 +145,7 @@ internal sealed partial class WorkshopUploaderSubmenu
         descHeader.AddChild(_markdownSummaryLabel);
 
         descHeader.AddChild(WorkshopUiTheme.CreateCompactButton(T("Configure Markdown"), OpenMarkdownConversionModal, 0f,
-            26f));
+            28f));
         descHeader.AddChild(CreateFieldUpdateControls("description"));
         descBody.AddChild(descHeader);
 

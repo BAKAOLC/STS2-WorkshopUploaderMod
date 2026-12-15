@@ -648,21 +648,48 @@ internal sealed partial class WorkshopUploaderSubmenu
     {
         var title = mode == WorkshopUploadMode.Full ? T("Upload Content + Info") : T("Upload Info");
         var showReviewNotice = mode == WorkshopUploadMode.Full && plan.WillUploadContent;
+        var sections = BuildUploadSummarySections(plan);
 
         OpenCustomModal(
             title,
             $"{T("Workshop item")}: {FormatWorkshopId(plan)}  ·  {T("Upload scope")}: {(mode == WorkshopUploadMode.Full ? T("Info and content package") : T("Info only"))}",
-            660f,
+            640f,
             (host, dialog) =>
             {
+                var estimatedRows = sections.Sum(static section => section.Items.Count + 1);
+                var desiredScrollHeight = sections.Count == 0
+                    ? 64f
+                    : Math.Clamp(estimatedRows * 24f + sections.Count * 10f + 24f, 96f,
+                        showReviewNotice ? 260f : 320f);
+
                 var (scroll, body) = WorkshopUiTheme.CreateScrollableColumn(8);
-                scroll.CustomMinimumSize = new Vector2(0f, ResolveModalScrollHeight(showReviewNotice ? 260f : 320f));
+                scroll.CustomMinimumSize = new Vector2(0f, ResolveModalScrollHeight(desiredScrollHeight));
 
-                var (summaryCard, summaryBody) = WorkshopUiTheme.CreateInsetCard(10, 8);
-                var summaryLabel = WorkshopUiTheme.CreateBodyLabel(CreatePlanSummary(plan), true);
-                summaryBody.AddChild(summaryLabel);
+                var (summaryCard, summaryBody) = WorkshopUiTheme.CreateInsetCard(12, 10);
+                summaryBody.AddThemeConstantOverride("separation", 8);
+
+                if (sections.Count == 0)
+                {
+                    summaryBody.AddChild(WorkshopUiTheme.CreateSecondaryLabel(T("No queued changes."), true));
+                }
+                else
+                {
+                    foreach (var (sectionTitle, items) in sections)
+                    {
+                        var sectionBox = new VBoxContainer
+                        {
+                            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                            MouseFilter = MouseFilterEnum.Ignore
+                        };
+                        sectionBox.AddThemeConstantOverride("separation", 3);
+                        sectionBox.AddChild(WorkshopUiTheme.CreateStrongLabel(sectionTitle));
+                        foreach (var item in items)
+                            sectionBox.AddChild(WorkshopUiTheme.CreateBodyLabel($"  • {item}", true));
+                        summaryBody.AddChild(sectionBox);
+                    }
+                }
+
                 body.AddChild(summaryCard);
-
                 host.AddChild(scroll);
 
                 if (showReviewNotice)

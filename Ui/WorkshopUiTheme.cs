@@ -529,7 +529,7 @@ internal static class WorkshopUiTheme
         string value,
         Action<string> onChanged,
         float minWidth = 160f,
-        float minHeight = 32f)
+        float minHeight = 40f)
     {
         return new ModSettingsDropdownChoiceControl<string>(
             options.Select(static option => (option.Value, option.Label)).ToArray(),
@@ -537,6 +537,7 @@ internal static class WorkshopUiTheme
             onChanged)
         {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.Fill,
             CustomMinimumSize = new Vector2(minWidth, minHeight)
         };
     }
@@ -562,11 +563,12 @@ internal static class WorkshopUiTheme
 
         var toggle = new ModSettingsToggleControl(initialValue, onChanged)
         {
+            CustomMinimumSize = new Vector2(56f, 28f),
             SizeFlagsHorizontal = Control.SizeFlags.ShrinkEnd,
             SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
         };
         if (!string.IsNullOrWhiteSpace(tooltip))
-            toggle.TooltipText = tooltip;
+            row.TooltipText = tooltip;
         row.AddChild(toggle);
         return row;
     }

@@ -1054,7 +1054,8 @@ internal sealed partial class WorkshopUploaderSubmenu
             SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
             SizeFlagsVertical = SizeFlags.ShrinkCenter,
             Alignment = BoxContainer.AlignmentMode.Center,
-            MouseFilter = MouseFilterEnum.Ignore
+            MouseFilter = MouseFilterEnum.Pass,
+            TooltipText = T("Include this section when uploading")
         };
         row.AddThemeConstantOverride("separation", 6);
 
@@ -1062,6 +1063,7 @@ internal sealed partial class WorkshopUploaderSubmenu
 
         var toggle = new ModSettingsToggleControl(IsChecked(key), value => SetUpdateFieldEnabled(key, value))
         {
+            CustomMinimumSize = new Vector2(56f, 28f),
             SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
             SizeFlagsVertical = SizeFlags.ShrinkCenter,
             TooltipText = T("Include this section when uploading")

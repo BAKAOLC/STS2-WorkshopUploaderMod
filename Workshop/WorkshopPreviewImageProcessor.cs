@@ -35,7 +35,8 @@ internal static class WorkshopPreviewImageProcessor
 {
     public const int MaxWidth = 1920;
     public const int MaxHeight = 1080;
-    public const long MaxUploadBytes = 1_000_000;
+    public const long MaxUploadBytes = 1024 * 1024;
+    private const long OptimizedTargetBytes = 1_000_000;
     public const string Extension = ".jpg";
 
     internal const long MaxSourceBytes = 32L * 1024L * 1024L;
@@ -306,7 +307,7 @@ internal static class WorkshopPreviewImageProcessor
             if (image.GetWidth() <= MaxWidth && image.GetHeight() <= MaxHeight)
             {
                 var pngBytes = image.SavePngToBuffer();
-                if (pngBytes.Length > 0 && pngBytes.Length <= MaxUploadBytes)
+                if (pngBytes.Length > 0 && pngBytes.Length <= OptimizedTargetBytes)
                 {
                     var pngTarget = resolveTargetPathForExtension(".png");
                     WriteBytesAtomically(pngTarget, pngBytes);
@@ -610,7 +611,7 @@ internal static class WorkshopPreviewImageProcessor
                     throw new InvalidOperationException($"Failed to save preview image '{targetJpgPath}': {error}");
 
                 var length = new FileInfo(tempPath).Length;
-                if (length <= MaxUploadBytes)
+                if (length <= OptimizedTargetBytes)
                 {
                     File.Move(tempPath, fullTargetPath, true);
                     return;
@@ -626,7 +627,7 @@ internal static class WorkshopPreviewImageProcessor
                 var height = image.GetHeight();
                 if (width <= 640 && height <= 360)
                     throw new InvalidOperationException(
-                        $"Preview image could not be compressed under {MaxUploadBytes} bytes.");
+                        $"Preview image could not be compressed under {OptimizedTargetBytes} bytes.");
 
                 image.Resize(
                     Math.Max(1, (int)Math.Round(width * ResizeStep)),

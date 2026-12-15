@@ -143,16 +143,30 @@ internal sealed partial class WorkshopUploaderSubmenu
 
     private static string FormatBytes(ulong bytes)
     {
-        string[] units = ["B", "KB", "MB", "GB"];
-        var value = (double)bytes;
-        var unit = 0;
-        while (value >= 1024 && unit < units.Length - 1)
+        const ulong kb = 1024UL;
+        const ulong mb = 1024UL * 1024UL;
+        const ulong gb = 1024UL * 1024UL * 1024UL;
+
+        if (bytes < kb)
+            return $"{bytes} B";
+
+        if (bytes < mb)
         {
-            value /= 1024;
-            unit++;
+            var value = Math.Min(1023.99d, bytes / (double)kb);
+            return $"{value:0.##} KB";
         }
 
-        return unit == 0 ? $"{bytes} {units[unit]}" : $"{value:0.##} {units[unit]}";
+        if (bytes < gb)
+        {
+            var value = bytes / (double)mb;
+            if (bytes > mb && value < 1.005d)
+                value = 1.01d;
+            else
+                value = Math.Min(1023.99d, value);
+            return $"{value:0.##} MB";
+        }
+
+        return $"{bytes / (double)gb:0.##} GB";
     }
 
     private string FormatContentFileStatus(ContentFileStatus status)
@@ -2038,34 +2052,33 @@ internal sealed partial class WorkshopUploaderSubmenu
         return WorkshopUploadPlanner.Create(_selected, mode);
     }
 
-    private string CreatePlanSummary(WorkshopUploadPlan plan)
+    private List<(string Title, IReadOnlyList<string> Items)> BuildUploadSummarySections(WorkshopUploadPlan plan)
     {
-        var rows = new List<string>
+        var sections = new List<(string Title, IReadOnlyList<string> Items)>();
+        var mainUpdates = BuildMainUpdates(plan);
+        var languageUpdates = BuildLanguageUpdates(plan);
+        var separateUpdates = BuildSeparateUpdates(plan);
+        var contentUpdates = BuildContentUpdates(plan);
+
+        AddSection(T("Main Workshop item"), mainUpdates);
+        AddSection(T("Language entries"), languageUpdates);
+        AddSection(T("Separate Steam operations"), separateUpdates);
+        AddSection(T("Content Package"), contentUpdates);
+
+        if (!string.IsNullOrWhiteSpace(plan.Metadata.ChangeNote))
         {
-            $"{T("Change note")}: {FormatChangeNoteStatus(plan)}",
-            ""
-        };
+            if (mainUpdates.Count > 0 || contentUpdates.Count > 0)
+                AddSection(T("Change note"), [T("Will send with the main update")]);
+            else if (plan.ChangedKeys.Count > 0)
+                AddSection(T("Change note"), [T("Will send as changelog-only update")]);
+        }
 
-        AddSummarySection(T("Main Workshop item"), BuildMainUpdates(plan));
-        AddSummarySection(T("Language entries"), BuildLanguageUpdates(plan));
-        AddSummarySection(T("Separate Steam operations"), BuildSeparateUpdates(plan));
-        AddSummarySection(T("Content Package"), BuildContentUpdates(plan));
+        return sections;
 
-        return string.Join('\n', rows).Trim();
-
-        void AddSummarySection(string title, IReadOnlyList<string> items)
+        void AddSection(string title, IReadOnlyList<string> items)
         {
-            rows.Add(title);
-            if (items.Count == 0)
-            {
-                rows.Add($"  {T("No queued changes.")}");
-                rows.Add("");
-                return;
-            }
-
-            foreach (var item in items)
-                rows.Add($"  • {item}");
-            rows.Add("");
+            if (items.Count > 0)
+                sections.Add((title, items));
         }
     }
 
@@ -2076,24 +2089,6 @@ internal sealed partial class WorkshopUploaderSubmenu
             ? string.Format(T("{0} content files are included."), plan.ContentFiles.Count)
             : T("Content files are not included in this upload.");
         return $"{content} {string.Format(T("Queued changes: {0}"), changed)}";
-    }
-
-    private string FormatChangeNoteStatus(WorkshopUploadPlan plan)
-    {
-        if (string.IsNullOrWhiteSpace(plan.Metadata.ChangeNote))
-            return T("Empty");
-
-        if (HasMainItemUpdate(plan))
-            return T("Will send with the main update");
-
-        return plan.ChangedKeys.Count == 0
-            ? T("No queued changes.")
-            : T("Will send as changelog-only update");
-    }
-
-    private bool HasMainItemUpdate(WorkshopUploadPlan plan)
-    {
-        return BuildMainUpdates(plan).Count > 0 || BuildContentUpdates(plan).Count > 0;
     }
 
     private IReadOnlyList<string> BuildMainUpdates(WorkshopUploadPlan plan)
@@ -2155,7 +2150,10 @@ internal sealed partial class WorkshopUploaderSubmenu
             rows.Add(T("Content files (forced)"));
         else if (plan.Changed("content"))
             rows.Add(T("Content files"));
-        if (plan.WillUploadContent)
+        if (plan.WillUploadContent &&
+            plan.Metadata.Update.GameVersions &&
+            (!string.IsNullOrWhiteSpace(plan.Metadata.MinBranch) ||
+             !string.IsNullOrWhiteSpace(plan.Metadata.MaxBranch)))
             rows.Add(T("Supported game versions"));
         return rows;
     }
