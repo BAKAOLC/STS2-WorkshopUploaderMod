@@ -72,16 +72,59 @@ The mod manifest depends on `STS2-RitsuLib`, and the project references the `STS
 
 ## Build
 
-Build the project with:
+Build the mod and companion CLI together with:
+
+```powershell
+dotnet build .\STS2-WorkshopUploader.sln -c Release
+```
+
+Or build only the in-game mod with:
 
 ```powershell
 dotnet build .\STS2-WorkshopUploader.csproj
 ```
 
-By default, the build copies this mod into the configured Slay the Spire 2 `mods` directory. The RitsuLib package also
-copies its runtime files when `RitsuLibDeployDir` is set.
+By default, building the mod repacks Markdig into a single `STS2-WorkshopUploader.dll` and copies it into the configured
+Slay the Spire 2 `mods` directory. The RitsuLib package also copies its runtime files when `RitsuLibDeployDir` is set.
 
 Local machine paths can be overridden with `local.props`.
+
+## Companion CLI (`STS2-WorkshopUploader.Cli`)
+
+`cli/STS2-WorkshopUploader.Cli` is a standalone command-line host that directly loads the single-file repacked
+`STS2-WorkshopUploader.dll` (no extra DLL split in the mod itself) and is also copied into the mod's `cli/` subfolder
+without duplicating the main mod DLL or Steamworks binaries, so other mod authors can run it directly from the
+installed or Steam Workshop subscribed mod folder for scripted uploads and Markdown ↔ Steam BBCode conversion.
+
+### Running the CLI
+
+On Windows, run the native launcher directly:
+
+```powershell
+cli\STS2-WorkshopUploader.Cli.exe md2bb input.md --strip-leading-heading English --max-utf8-bytes 6000
+cli\STS2-WorkshopUploader.Cli.exe bb2md input.txt
+cli\STS2-WorkshopUploader.Cli.exe upload (-w <workspace> | --content <dir> | --mod-dir <dir>) [-i <item-id>] [--dry-run]
+cli\STS2-WorkshopUploader.Cli.exe info -i <item-id>
+```
+
+On macOS / Linux (or any platform with the .NET 9 runtime installed, including when the Workshop folder only ships the
+Windows `.exe` host), invoke the portable `.dll` directly via `dotnet`:
+
+```bash
+dotnet cli/STS2-WorkshopUploader.Cli.dll md2bb input.md --strip-leading-heading English --max-utf8-bytes 6000
+dotnet cli/STS2-WorkshopUploader.Cli.dll bb2md input.txt
+dotnet cli/STS2-WorkshopUploader.Cli.dll upload --mod-dir /path/to/mod --dry-run
+dotnet cli/STS2-WorkshopUploader.Cli.dll info -i <item-id>
+```
+
+The CLI automatically locates `../STS2-WorkshopUploader.dll` and the game's `Steamworks.NET.dll` / native Steam library
+across local `mods/`, Steam Workshop (`steamapps/workshop/content/2868840/...`), Steam `libraryfolders.vdf` libraries,
+and macOS `SlayTheSpire2.app/Contents/Resources/data_sts2_macos_*` app bundles. When needed, paths can be overridden
+explicitly with environment variables:
+
+- `STS2_DIR` — Slay the Spire 2 game directory (or `SlayTheSpire2.app` on macOS)
+- `STS2_DATA_DIR` — Platform data directory containing `Steamworks.NET.dll`
+- `STS2_WORKSHOP_UPLOADER_DLL` — Explicit path to `STS2-WorkshopUploader.dll`
 
 ## Repository
 

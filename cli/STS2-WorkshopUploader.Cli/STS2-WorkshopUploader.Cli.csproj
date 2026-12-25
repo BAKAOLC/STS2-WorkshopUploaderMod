@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="..\..\local.props" Condition="Exists('..\..\local.props')"/>
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net9.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <RootNamespace>STS2WorkshopUploader.Cli</RootNamespace>
+        <AssemblyName>STS2-WorkshopUploader.Cli</AssemblyName>
+        <Authors>OLC</Authors>
+        <Description>Standalone CLI host that loads STS2-WorkshopUploader.dll for Markdown/Steam BBCode conversion and Steam Workshop uploads.</Description>
+        <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <Sts2Dir Condition="'$(Sts2Dir)' == ''">E:\SteamLibrary\steamapps\common\Slay the Spire 2</Sts2Dir>
+        <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(Sts2Dir)\data_sts2_windows_x86_64</Sts2DataDir>
+        <WorkshopUploaderModAssembly>$(MSBuildThisFileDirectory)..\..\.godot\mono\temp\bin\$(Configuration)\repacked\STS2-WorkshopUploader.dll</WorkshopUploaderModAssembly>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Ensure the main single-DLL mod builds and runs ILRepack first without pulling Godot/game references into the CLI. -->
+        <ProjectReference Include="..\..\STS2-WorkshopUploader.csproj" ReferenceOutputAssembly="false" Private="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Reference Include="STS2-WorkshopUploader" HintPath="$(WorkshopUploaderModAssembly)" Private="True"/>
+        <Reference Include="Steamworks.NET" HintPath="$(Sts2DataDir)\Steamworks.NET.dll" Private="True"/>
+    </ItemGroup>
+
+    <ItemGroup Condition="Exists('$(Sts2DataDir)\steam_api64.dll')">
+        <Content Include="$(Sts2DataDir)\steam_api64.dll" Link="steam_api64.dll">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        </Content>
+    </ItemGroup>
+
+    <ItemGroup Condition="Exists('$(Sts2DataDir)\libsteam_api.so')">
+        <Content Include="$(Sts2DataDir)\libsteam_api.so" Link="libsteam_api.so">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        </Content>
+    </ItemGroup>
+
+    <ItemGroup Condition="Exists('$(Sts2DataDir)\libsteam_api.dylib')">
+        <Content Include="$(Sts2DataDir)\libsteam_api.dylib" Link="libsteam_api.dylib">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        </Content>
+    </ItemGroup>
+
+    <Target Name="WriteSteamAppIdFile" AfterTargets="Build">
+        <WriteLinesToFile File="$(OutDir)steam_appid.txt" Lines="2868840" Overwrite="true" WriteOnlyWhenDifferent="true"/>
+    </Target>
+
+    <Target Name="CopyCliToModFolder" AfterTargets="WriteSteamAppIdFile" Condition="Exists('$(Sts2Dir)')">
+        <PropertyGroup>
+            <_ModCliDir>$(Sts2Dir)\mods\STS2-WorkshopUploader\cli\</_ModCliDir>
+        </PropertyGroup>
+        <ItemGroup>
+            <_ModCliFiles Include="$(OutDir)$(AssemblyName).dll"/>
+            <_ModCliFiles Include="$(OutDir)$(AssemblyName).deps.json"/>
+            <_ModCliFiles Include="$(OutDir)$(AssemblyName).runtimeconfig.json"/>
+            <_ModCliFiles Include="$(OutDir)steam_appid.txt"/>
+            <_ModCliFiles Include="$(OutDir)$(AssemblyName).exe" Condition="Exists('$(OutDir)$(AssemblyName).exe')"/>
+            <_ModCliFiles Include="$(OutDir)$(AssemblyName)" Condition="Exists('$(OutDir)$(AssemblyName)')"/>
+        </ItemGroup>
+        <Message Text="Copying companion CLI host to $(_ModCliDir)..." Importance="high"/>
+        <MakeDir Directories="$(_ModCliDir)"/>
+        <Copy SourceFiles="@(_ModCliFiles)" DestinationFolder="$(_ModCliDir)" SkipUnchangedFiles="true"/>
+    </Target>
+
+    <Target Name="WritePublishedSteamAppIdFile" AfterTargets="Publish" Condition="'$(PublishDir)' != ''">
+        <WriteLinesToFile File="$(PublishDir)steam_appid.txt" Lines="2868840" Overwrite="true" WriteOnlyWhenDifferent="true"/>
+    </Target>
+</Project>

@@ -42,6 +42,14 @@
     </ItemGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="STS2-WorkshopUploader.Cli"/>
+        <Compile Remove="cli\**"/>
+        <None Remove="cli\**"/>
+        <Content Remove="cli\**"/>
+        <EmbeddedResource Remove="cli\**"/>
+    </ItemGroup>
+
+    <ItemGroup>
         <Content Include="mod_manifest.json"/>
         <None Include="README.md" Pack="true" PackagePath="\"/>
         <EmbeddedResource Include="Localization\**\*.json"/>

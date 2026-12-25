@@ -23,6 +23,139 @@ internal static partial class MarkdownToSteamBbCode
         return NormalizeLineEndings(RenderBlocks(document, conversion)).Trim();
     }
 
+    public static string ConvertBounded(
+        string markdown,
+        int maxUtf8Bytes,
+        MarkdownConversionOptions? options = null,
+        string truncationMarker = "\n\n…")
+    {
+        return ConvertBounded(markdown, maxUtf8Bytes, out _, options, truncationMarker);
+    }
+
+    public static string ConvertBounded(
+        string markdown,
+        int maxUtf8Bytes,
+        out bool truncated,
+        MarkdownConversionOptions? options = null,
+        string truncationMarker = "\n\n…")
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxUtf8Bytes);
+        truncated = false;
+
+        if (string.IsNullOrWhiteSpace(markdown))
+            return string.Empty;
+
+        var conversion = MarkdownConversionOptions.Normalize(options);
+        var converted = Convert(markdown, conversion);
+        if (Encoding.UTF8.GetByteCount(converted) <= maxUtf8Bytes)
+            return converted;
+
+        truncated = true;
+        var lines = NormalizeLineEndings(markdown).Split('\n');
+        var low = 1;
+        var high = lines.Length;
+        var best = string.Empty;
+
+        while (low <= high)
+        {
+            var middle = low + (high - low) / 2;
+            var candidate = ConvertTruncated(string.Join('\n', lines[..middle]), conversion, truncationMarker);
+            if (Encoding.UTF8.GetByteCount(candidate) <= maxUtf8Bytes)
+            {
+                best = candidate;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        if (best.Length > 0)
+            return best;
+
+        var firstLine = lines.FirstOrDefault(static line => !string.IsNullOrWhiteSpace(line)) ?? markdown;
+        best = TruncateSingleLine(firstLine, maxUtf8Bytes, conversion, truncationMarker);
+        if (best.Length > 0)
+            return best;
+
+        return Encoding.UTF8.GetByteCount("…") <= maxUtf8Bytes ? "…" : string.Empty;
+    }
+
+    public static string StripLeadingHeading(string markdown, string expectedTitle)
+    {
+        if (string.IsNullOrWhiteSpace(markdown) || string.IsNullOrWhiteSpace(expectedTitle))
+            return markdown ?? string.Empty;
+
+        var normalized = NormalizeLineEndings(markdown);
+        var lines = normalized.Split('\n');
+        var index = 0;
+        while (index < lines.Length && string.IsNullOrWhiteSpace(lines[index]))
+            index++;
+
+        if (index >= lines.Length)
+            return markdown;
+
+        var first = lines[index].Trim();
+        var hashCount = 0;
+        while (hashCount < first.Length && first[hashCount] == '#')
+            hashCount++;
+
+        if (hashCount is < 1 or > 6 || hashCount >= first.Length || !char.IsWhiteSpace(first[hashCount]))
+            return markdown;
+
+        var headingText = first[hashCount..].Trim().TrimEnd('#').Trim();
+        if (!headingText.Equals(expectedTitle.Trim(), StringComparison.OrdinalIgnoreCase))
+            return markdown;
+
+        index++;
+        while (index < lines.Length && string.IsNullOrWhiteSpace(lines[index]))
+            index++;
+
+        return index >= lines.Length ? string.Empty : string.Join('\n', lines[index..]);
+    }
+
+    private static string ConvertTruncated(
+        string markdown,
+        MarkdownConversionOptions options,
+        string truncationMarker)
+    {
+        var converted = Convert(markdown.TrimEnd(), options);
+        return converted.TrimEnd() + truncationMarker;
+    }
+
+    private static string TruncateSingleLine(
+        string line,
+        int maxUtf8Bytes,
+        MarkdownConversionOptions options,
+        string truncationMarker)
+    {
+        var low = 0;
+        var high = line.Length;
+        var best = string.Empty;
+
+        while (low <= high)
+        {
+            var middle = low + (high - low) / 2;
+            var safeLength = middle;
+            if (safeLength > 0 && safeLength < line.Length && char.IsHighSurrogate(line[safeLength - 1]))
+                safeLength--;
+
+            var candidate = ConvertTruncated(line[..safeLength], options, truncationMarker);
+            if (Encoding.UTF8.GetByteCount(candidate) <= maxUtf8Bytes)
+            {
+                best = candidate;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return best;
+    }
+
     private static string RenderBlocks(ContainerBlock container, MarkdownConversionOptions options)
     {
         List<string> rendered = [];

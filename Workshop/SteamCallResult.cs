@@ -6,7 +6,7 @@ internal sealed class SteamCallResult<T> : IDisposable where T : struct
 {
     private readonly CallResult<T> _callResult;
     private readonly CancellationTokenRegistration _registration;
-    private readonly TaskCompletionSource<T> _source = new();
+    private readonly TaskCompletionSource<T> _source = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public SteamCallResult(SteamAPICall_t call, CancellationToken cancellationToken)
     {
