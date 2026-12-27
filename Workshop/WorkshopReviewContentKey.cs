@@ -72,10 +72,15 @@ internal static class WorkshopReviewContentKey
 
     public static ContentKeyComputeResult FromIncludedFiles(LocalModInfo mod, WorkshopMetadata metadata)
     {
-        if (string.IsNullOrWhiteSpace(mod.Path) || !Directory.Exists(mod.Path))
+        return FromIncludedFiles(mod.Path, metadata.Exclude);
+    }
+
+    public static ContentKeyComputeResult FromIncludedFiles(string modPath, IReadOnlyList<string> configuredExcludes)
+    {
+        if (string.IsNullOrWhiteSpace(modPath) || !Directory.Exists(modPath))
             return ContentKeyComputeResult.Empty;
 
-        var root = new DirectoryInfo(mod.Path);
+        var root = new DirectoryInfo(modPath);
         List<(byte[] Path, FileInfo File)> files = [];
         var pendingDirectories = new Stack<DirectoryInfo>();
         pendingDirectories.Push(root);
@@ -88,7 +93,7 @@ internal static class WorkshopReviewContentKey
                 switch (entry)
                 {
                     case DirectoryInfo subDir:
-                        if (StagingBuilder.ShouldExcludeDirectory(root.FullName, subDir.FullName, metadata.Exclude))
+                        if (StagingBuilder.ShouldExcludeDirectory(root.FullName, subDir.FullName, configuredExcludes))
                             continue;
                         if (IsSymlinkOrReparsePoint(subDir))
                             return ContentKeyComputeResult.SymlinkDetected;
@@ -96,7 +101,7 @@ internal static class WorkshopReviewContentKey
                         break;
 
                     case FileInfo file:
-                        if (StagingBuilder.ShouldExclude(root.FullName, file.FullName, metadata.Exclude))
+                        if (StagingBuilder.ShouldExclude(root.FullName, file.FullName, configuredExcludes))
                             continue;
                         if (IsSymlinkOrReparsePoint(file))
                             return ContentKeyComputeResult.SymlinkDetected;
@@ -113,7 +118,7 @@ internal static class WorkshopReviewContentKey
             return ContentKeyComputeResult.Empty;
 
         var excludeKey = string.Join('\0',
-            metadata.Exclude
+            configuredExcludes
                 .Where(static pattern => !string.IsNullOrWhiteSpace(pattern))
                 .Select(static pattern => pattern.Trim())
                 .Order(StringComparer.OrdinalIgnoreCase));

@@ -10,7 +10,7 @@ internal sealed class WorkshopMetadata
 
     [JsonPropertyName("description")] public string? Description { get; set; }
 
-    [JsonPropertyName("visibility")] public string? Visibility { get; set; } = "private";
+    [JsonPropertyName("visibility")] public string? Visibility { get; set; }
 
     [JsonPropertyName("changeNote")] public string? ChangeNote { get; set; }
 

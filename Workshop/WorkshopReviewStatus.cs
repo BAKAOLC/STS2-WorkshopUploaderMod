@@ -87,6 +87,60 @@ internal static class WorkshopReviewStatusParser
         return RuleTitleKeys.TryGetValue(ruleNumber, out var key) ? key : null;
     }
 
+    /// <summary>
+    /// Exit codes matching megacrit/sts2-mod-uploader's ReviewStatus.ExitCode so scripts can branch on state.
+    /// </summary>
+    public static int GetExitCode(WorkshopReviewState state)
+    {
+        return state switch
+        {
+            WorkshopReviewState.Approved => 0,
+            WorkshopReviewState.Waiting => 2,
+            WorkshopReviewState.NotApproved => 3,
+            WorkshopReviewState.NotSeen => 4,
+            _ => 5
+        };
+    }
+
+    /// <summary>
+    /// Human-readable English status lines matching megacrit/sts2-mod-uploader's ReviewStatus.Describe.
+    /// </summary>
+    public static List<string> Describe(WorkshopReviewAnswer answer)
+    {
+        List<string> lines = [];
+
+        switch (answer.State)
+        {
+            case WorkshopReviewState.Waiting:
+                lines.Add("Waiting to be checked.");
+                break;
+            case WorkshopReviewState.Approved:
+                lines.Add("Approved.");
+                break;
+            case WorkshopReviewState.NotApproved when answer.Rules.Count == 0:
+                lines.Add("Not approved.");
+                break;
+            case WorkshopReviewState.NotApproved:
+                foreach (var rule in answer.Rules)
+                {
+                    lines.Add(RuleTitleKeys.TryGetValue(rule, out var title)
+                        ? $"Not approved: rule {rule}, {title}."
+                        : $"Not approved: rule {rule}.");
+                }
+
+                lines.Add($"See {RulesPageUrl}");
+                break;
+            case WorkshopReviewState.NotSeen:
+                lines.Add("Not seen yet. Check again later.");
+                break;
+            default:
+                lines.Add("Could not read the answer from the review service.");
+                break;
+        }
+
+        return lines;
+    }
+
     public static WorkshopReviewAnswer Parse(string json, ulong itemId)
     {
         try

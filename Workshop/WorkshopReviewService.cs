@@ -1,31 +1,14 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Text;
-using HttpClient = System.Net.Http.HttpClient;
 
 namespace STS2WorkshopUploader.Workshop;
 
 internal static class WorkshopReviewService
 {
-    private const string DefaultServiceAddress = "https://modstatus.megacrit.com";
-    private const string ServiceAddressVariable = "STS2_MOD_REVIEW_URL";
-    private const string OfficialUploadedContentFileName = "uploaded_content.txt";
-
     private static readonly TimeSpan NotApprovedCacheTtl = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan PendingCacheTtl = TimeSpan.FromMinutes(2);
 
     private static readonly ConcurrentDictionary<(ulong ItemId, string ContentKey), CachedReviewAnswer> AnswerCache =
         new();
-
-    // Matches official StatusCommand security posture: no redirects, no cookies, 10s timeout.
-    private static readonly HttpClient ReviewHttpClient = new(new HttpClientHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(10)
-    };
 
     public static WorkshopReviewCheckResult? TryReadPersistedSnapshot(string modPath, ulong itemId)
     {
@@ -395,20 +378,12 @@ internal static class WorkshopReviewService
                 return fromState;
         }
 
-        var sidecarPath = Path.Combine(WorkshopPaths.RecordDirectory(mod.Path), OfficialUploadedContentFileName);
-        if (File.Exists(sidecarPath))
-            try
-            {
-                var fromSidecar = WorkshopReviewContentKey.NormalizeKey(File.ReadAllText(sidecarPath));
-                if (fromSidecar != null)
-                    return fromSidecar;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Main.Logger.Warn($"[ReviewStatus] Could not read '{sidecarPath}': {ex.Message}");
-            }
-
-        return null;
+        var sidecarPath = Path.Combine(
+            WorkshopPaths.RecordDirectory(mod.Path),
+            WorkshopReviewClient.OfficialUploadedContentFileName);
+        return WorkshopReviewClient.ReadUploadedContentKeyFile(
+            sidecarPath,
+            msg => Main.Logger.Warn($"[ReviewStatus] {msg}"));
     }
 
     private static async Task<ContentKeyComputeResult> TryComputeInstalledContentKeyAsync(
@@ -433,56 +408,20 @@ internal static class WorkshopReviewService
 
     private static Uri? ResolveServiceUri()
     {
-        var address = Environment.GetEnvironmentVariable(ServiceAddressVariable);
-        if (string.IsNullOrWhiteSpace(address))
-            address = DefaultServiceAddress;
-
-        return Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
-            ? uri
-            : null;
+        return WorkshopReviewClient.ResolveServiceUri();
     }
 
-    private static async Task<WorkshopReviewAnswer?> AskAsync(
+    private static Task<WorkshopReviewAnswer?> AskAsync(
         Uri service,
         ulong itemId,
         string contentKey,
         CancellationToken cancellationToken)
     {
-        var address = new Uri(service, $"/v1/{itemId}-{contentKey}.json");
-        try
-        {
-            using var response = await ReviewHttpClient.GetAsync(
-                address,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken);
-
-            if (response.StatusCode == HttpStatusCode.NotFound)
-                return WorkshopReviewStatusParser.NotSeen;
-
-            if (response.StatusCode != HttpStatusCode.OK)
-                return null;
-
-            await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
-            var buffer = new byte[WorkshopReviewStatusParser.MaxAnswerBytes + 1];
-            var read = await body.ReadAtLeastAsync(
-                buffer,
-                buffer.Length,
-                throwOnEndOfStream: false,
-                cancellationToken);
-
-            if (read > WorkshopReviewStatusParser.MaxAnswerBytes)
-                return WorkshopReviewStatusParser.Unreadable;
-
-            return WorkshopReviewStatusParser.Parse(Encoding.UTF8.GetString(buffer, 0, read), itemId);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
-        {
-            Main.Logger.Warn($"[ReviewStatus] Could not reach review service for item {itemId}: {ex.Message}");
-            return null;
-        }
+        return WorkshopReviewClient.QueryAsync(
+            service,
+            itemId,
+            contentKey,
+            cancellationToken,
+            msg => Main.Logger.Warn($"[ReviewStatus] {msg}"));
     }
 }

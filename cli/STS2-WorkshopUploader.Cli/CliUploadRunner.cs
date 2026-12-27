@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 using Steamworks;
 using STS2WorkshopUploader.Workshop;
 
@@ -52,16 +53,6 @@ internal static class CliUploadRunner
     private static readonly AppId_t Sts2AppId = new(Const.Sts2SteamAppId);
 
     private static readonly string[] PreviewExtensions = [".gif", ".png", ".jpg", ".jpeg"];
-
-    private static readonly string[] DefaultExcludedFileNames =
-    [
-        ".gitignore",
-        ".gitattributes",
-        "project.godot",
-        "export_presets.cfg",
-        "local.props",
-        "local.props.template"
-    ];
 
     public static async Task<int> RunUploadAsync(UploadCommandOptions options)
     {
@@ -141,11 +132,18 @@ internal static class CliUploadRunner
                         "Steam requires accepting the Workshop Legal Agreement before publishing: https://steamcommunity.com/sharedfiles/workshoplegalagreement");
             }
 
+            var uploadedContentKey = includeContent
+                ? WorkshopReviewContentKey.FromDirectory(resolved.ContentDirectory!).Key
+                : null;
+
             var progress = CreateConsoleProgress();
             await SubmitMainUpdateAsync(item, resolved, includeContent, includeMetadata, ct, progress);
 
             if (resolved.WorkspaceModIdFile != null && resolved.ItemId != item.m_PublishedFileId)
                 PersistCreatedItemId(resolved, item.m_PublishedFileId);
+
+            if (includeContent)
+                PersistUploadedContentKey(resolved, item.m_PublishedFileId, uploadedContentKey);
 
             if (includeMetadata && resolved.Localized.Count > 0)
             {
@@ -175,6 +173,19 @@ internal static class CliUploadRunner
 
             Console.WriteLine(
                 $"[upload] Successfully uploaded Workshop item {item.m_PublishedFileId}: https://steamcommunity.com/sharedfiles/filedetails/?id={item.m_PublishedFileId}");
+            if (includeContent && WorkshopReviewClient.ResolveServiceUri() != null)
+            {
+                if (!string.IsNullOrWhiteSpace(resolved.WorkspaceDirectory))
+                {
+                    Console.WriteLine("[upload] Uploads are checked before players can download them. To see how this one did, run:");
+                    Console.WriteLine($"  STS2-WorkshopUploader.Cli status -w \"{resolved.WorkspaceDirectory}\"");
+                }
+                else if (!string.IsNullOrWhiteSpace(resolved.ModDirectory))
+                {
+                    Console.WriteLine("[upload] Uploads are checked before players can download them. To see how this one did, run:");
+                    Console.WriteLine($"  STS2-WorkshopUploader.Cli status --mod-dir \"{resolved.ModDirectory}\"");
+                }
+            }
             return 0;
         }
         finally
@@ -354,6 +365,9 @@ internal static class CliUploadRunner
         if (options.Visibility != null)
             resolved.Visibility = options.Visibility;
 
+        if (resolved.ItemId == null && resolved.Visibility == null)
+            resolved.Visibility = "private";
+
         if (options.Tags != null)
             resolved.Tags = options.Tags;
 
@@ -391,8 +405,12 @@ internal static class CliUploadRunner
             throw new CliException($"Workshop workspace directory does not exist: {workspaceDir}");
 
         resolved.SourceDescription = $"workspace:{workspaceDir}";
+        resolved.WorkspaceDirectory = workspaceDir;
         resolved.ContentDirectory = Path.Combine(workspaceDir, "content");
         resolved.WorkspaceModIdFile = Path.Combine(workspaceDir, "mod_id.txt");
+        resolved.WorkspaceUploadedContentFile = Path.Combine(
+            workspaceDir,
+            WorkshopReviewClient.OfficialUploadedContentFileName);
 
         if (File.Exists(resolved.WorkspaceModIdFile))
         {
@@ -414,7 +432,7 @@ internal static class CliUploadRunner
         if (!File.Exists(configPath))
             throw new CliException($"Workshop workspace missing workshop.json: {configPath}");
 
-        var metadata = WorkshopJson.Read<WorkshopMetadata>(configPath)
+        var metadata = WorkshopJson.Read<CliWorkshopMetadata>(configPath)
             ?? throw new CliException($"Failed to parse workshop.json: {configPath}");
 
         var effectiveConversion = options.MarkdownOptionsExplicit
@@ -426,9 +444,12 @@ internal static class CliUploadRunner
 
         resolved.Title = metadata.Title;
         resolved.Visibility = metadata.Visibility;
-        resolved.Tags = metadata.Tags.Count > 0 ? metadata.Tags : null;
-        resolved.Dependencies = metadata.Dependencies;
-        resolved.SyncDependencies = true;
+        resolved.Tags = metadata.Tags;
+        if (metadata.Dependencies != null)
+        {
+            resolved.Dependencies = metadata.Dependencies;
+            resolved.SyncDependencies = true;
+        }
         resolved.MinBranch = metadata.MinBranch;
         resolved.MaxBranch = metadata.MaxBranch;
 
@@ -440,21 +461,24 @@ internal static class CliUploadRunner
         if (!string.IsNullOrWhiteSpace(metadata.ChangeNote))
             resolved.ChangeNote = metadata.ChangeNote;
 
-        foreach (var (langKey, localizedText) in metadata.Localized)
+        if (metadata.Localized != null)
         {
-            var language = WorkshopLanguage.Normalize(langKey);
-            if (string.IsNullOrWhiteSpace(language))
-                continue;
-
-            var desc = localizedText.Description;
-            if (!string.IsNullOrWhiteSpace(desc) && options.DescriptionFormat == TextInputFormat.Markdown)
-                desc = MarkdownToSteamBbCode.Convert(desc, effectiveConversion);
-
-            resolved.Localized[language] = new LocalizedWorkshopText
+            foreach (var (langKey, localizedText) in metadata.Localized)
             {
-                Title = localizedText.Title,
-                Description = desc
-            };
+                var language = WorkshopLanguage.Normalize(langKey);
+                if (string.IsNullOrWhiteSpace(language))
+                    continue;
+
+                var desc = localizedText.Description;
+                if (!string.IsNullOrWhiteSpace(desc) && options.DescriptionFormat == TextInputFormat.Markdown)
+                    desc = MarkdownToSteamBbCode.Convert(desc, effectiveConversion);
+
+                resolved.Localized[language] = new LocalizedWorkshopText
+                {
+                    Title = localizedText.Title,
+                    Description = desc
+                };
+            }
         }
     }
 
@@ -468,14 +492,16 @@ internal static class CliUploadRunner
             throw new CliException($"Mod directory does not exist: {modDir}");
 
         resolved.SourceDescription = $"mod-dir:{modDir}";
+        resolved.ModDirectory = modDir;
         var recordDir = Path.Combine(modDir, RecordDirectoryName);
+        resolved.ModRecordDirectory = recordDir;
         var metadataPath = Path.Combine(recordDir, "workshop.workshop");
         if (!File.Exists(metadataPath))
             metadataPath = Path.Combine(recordDir, "workshop.json");
 
         var metadata = File.Exists(metadataPath)
-            ? WorkshopJson.Read<WorkshopMetadata>(metadataPath) ?? new WorkshopMetadata()
-            : new WorkshopMetadata();
+            ? WorkshopJson.Read<CliWorkshopMetadata>(metadataPath) ?? new CliWorkshopMetadata()
+            : new CliWorkshopMetadata();
 
         if (!options.MarkdownOptionsExplicit)
             conversion = MarkdownConversionOptions.Normalize(metadata.MarkdownConversion);
@@ -484,8 +510,11 @@ internal static class CliUploadRunner
         resolved.Title = ReadTrimmedOptional(Path.Combine(recordDir, "title.txt")) ?? metadata.Title;
         resolved.Visibility = metadata.Visibility;
         resolved.Tags = metadata.Tags;
-        resolved.Dependencies = metadata.Dependencies;
-        resolved.SyncDependencies = true;
+        if (metadata.Dependencies != null)
+        {
+            resolved.Dependencies = metadata.Dependencies;
+            resolved.SyncDependencies = true;
+        }
         resolved.MinBranch = metadata.MinBranch;
         resolved.MaxBranch = metadata.MaxBranch;
 
@@ -530,10 +559,11 @@ internal static class CliUploadRunner
             Directory.CreateDirectory(staging);
             resolved.TempStagingDirectory = staging;
             resolved.ContentDirectory = staging;
+            var excludes = metadata.Exclude ?? [];
 
             foreach (var file in Directory.EnumerateFiles(modDir, "*", SearchOption.AllDirectories))
             {
-                if (ShouldExclude(modDir, file, metadata.Exclude))
+                if (StagingBuilder.ShouldExclude(modDir, file, excludes))
                     continue;
 
                 var rel = Path.GetRelativePath(modDir, file);
@@ -624,6 +654,53 @@ internal static class CliUploadRunner
             new UTF8Encoding(false));
     }
 
+    private static void PersistUploadedContentKey(ResolvedUpload resolved, ulong itemId, string? uploadedContentKey)
+    {
+        if (!string.IsNullOrWhiteSpace(resolved.WorkspaceUploadedContentFile))
+        {
+            WorkshopReviewClient.WriteUploadedContentKeyFile(
+                resolved.WorkspaceUploadedContentFile,
+                uploadedContentKey,
+                msg => Console.Error.WriteLine($"[upload] warn: {msg}"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(resolved.ModRecordDirectory))
+        {
+            var statePath = Path.Combine(resolved.ModRecordDirectory, "state.workshop");
+            if (!File.Exists(statePath))
+            {
+                var legacyStatePath = Path.Combine(resolved.ModRecordDirectory, "state.json");
+                if (File.Exists(legacyStatePath))
+                    statePath = legacyStatePath;
+            }
+
+            try
+            {
+                var state = WorkshopJson.Read<WorkshopUploadState>(statePath) ?? new WorkshopUploadState();
+                state.WorkshopItemId = itemId;
+                state.UploadedContentKey = uploadedContentKey;
+                state.LastReview = null;
+                state.LastUploadedUtc = DateTimeOffset.UtcNow;
+                WorkshopJson.Write(statePath, state);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"[upload] warn: Couldn't update '{statePath}': {ex.Message}");
+            }
+
+            var modSidecarPath = Path.Combine(
+                resolved.ModRecordDirectory,
+                WorkshopReviewClient.OfficialUploadedContentFileName);
+            if (File.Exists(modSidecarPath))
+            {
+                WorkshopReviewClient.WriteUploadedContentKeyFile(
+                    modSidecarPath,
+                    uploadedContentKey,
+                    msg => Console.Error.WriteLine($"[upload] warn: {msg}"));
+            }
+        }
+    }
+
     private static void PrintDryRun(ResolvedUpload resolved, bool includeContent, bool includeMetadata)
     {
         Console.WriteLine("[upload] DRY-RUN (no Steam calls made):");
@@ -645,10 +722,12 @@ internal static class CliUploadRunner
         {
             Console.WriteLine($"  Title:            {resolved.Title ?? "<unchanged>"}");
             Console.WriteLine($"  Visibility:       {resolved.Visibility ?? "<unchanged>"}");
-            Console.WriteLine($"  Tags:             {(resolved.Tags == null ? "<unchanged>" : string.Join(", ", resolved.Tags))}");
+            Console.WriteLine(
+                $"  Tags:             {(resolved.Tags == null ? "<unchanged>" : resolved.Tags.Count == 0 ? "<none>" : string.Join(", ", resolved.Tags))}");
             Console.WriteLine($"  Preview:          {resolved.PreviewFile ?? "<unchanged>"}");
             Console.WriteLine($"  Localized count:  {resolved.Localized.Count}");
-            Console.WriteLine($"  Dependencies:     {(resolved.Dependencies.Count == 0 ? "<none>" : string.Join(", ", resolved.Dependencies))}");
+            Console.WriteLine(
+                $"  Dependencies:     {(!resolved.SyncDependencies ? "<unchanged>" : resolved.Dependencies.Count == 0 ? "<none>" : string.Join(", ", resolved.Dependencies))}");
         }
 
         var note = resolved.ChangeNote ?? string.Empty;
@@ -682,44 +761,6 @@ internal static class CliUploadRunner
         return best;
     }
 
-    private static bool ShouldExclude(string root, string path, IReadOnlyList<string> configuredExcludes)
-    {
-        var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
-        var segments = rel.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Any(static segment =>
-                segment.Equals(RecordDirectoryName, StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals(".github", StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals(".idea", StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals(".godot", StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals("obj", StringComparison.OrdinalIgnoreCase)))
-            return true;
-
-        var fileName = Path.GetFileName(path);
-        if (DefaultExcludedFileNames.Contains(fileName, StringComparer.OrdinalIgnoreCase) ||
-            fileName.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||
-            fileName.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
-            fileName.EndsWith(".user", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        foreach (var pattern in configuredExcludes)
-        {
-            if (string.IsNullOrWhiteSpace(pattern))
-                continue;
-
-            var normalized = pattern.Trim().Replace('\\', '/');
-            if (segments.Any(segment => segment.Equals(normalized, StringComparison.OrdinalIgnoreCase)) ||
-                rel.Equals(normalized, StringComparison.OrdinalIgnoreCase) ||
-                rel.StartsWith(normalized.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase) ||
-                (normalized.StartsWith("*.", StringComparison.Ordinal) &&
-                 rel.EndsWith(normalized[1..], StringComparison.OrdinalIgnoreCase)))
-                return true;
-        }
-
-        return false;
-    }
-
     private static string? ReadOptional(string path)
     {
         return File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null;
@@ -731,12 +772,45 @@ internal static class CliUploadRunner
         return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
+    private sealed class CliWorkshopMetadata
+    {
+        [JsonPropertyName("workshopItemId")] public ulong? WorkshopItemId { get; set; }
+
+        [JsonPropertyName("title")] public string? Title { get; set; }
+
+        [JsonPropertyName("description")] public string? Description { get; set; }
+
+        [JsonPropertyName("visibility")] public string? Visibility { get; set; }
+
+        [JsonPropertyName("changeNote")] public string? ChangeNote { get; set; }
+
+        [JsonPropertyName("tags")] public List<string>? Tags { get; set; }
+
+        [JsonPropertyName("dependencies")] public List<ulong>? Dependencies { get; set; }
+
+        [JsonPropertyName("minBranch")] public string? MinBranch { get; set; }
+
+        [JsonPropertyName("maxBranch")] public string? MaxBranch { get; set; }
+
+        [JsonPropertyName("localized")]
+        public Dictionary<string, LocalizedWorkshopText>? Localized { get; set; }
+
+        [JsonPropertyName("exclude")] public List<string>? Exclude { get; set; }
+
+        [JsonPropertyName("markdownConversion")]
+        public MarkdownConversionOptions? MarkdownConversion { get; set; }
+    }
+
     private sealed class ResolvedUpload
     {
         public string SourceDescription { get; set; } = string.Empty;
         public UploadExecutionMode EffectiveMode { get; set; }
         public ulong? ItemId { get; set; }
+        public string? WorkspaceDirectory { get; set; }
         public string? WorkspaceModIdFile { get; set; }
+        public string? WorkspaceUploadedContentFile { get; set; }
+        public string? ModDirectory { get; set; }
+        public string? ModRecordDirectory { get; set; }
         public string? ContentDirectory { get; set; }
         public string? TempStagingDirectory { get; set; }
         public string? Title { get; set; }

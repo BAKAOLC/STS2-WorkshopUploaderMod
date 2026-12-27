@@ -46,6 +46,7 @@ internal static class CliEntryPoint
                 "md2bb" or "markdown-to-bbcode" or "to-bbcode" => await RunConvertAsync(rest, toBbCode: true),
                 "bb2md" or "bbcode-to-markdown" or "to-markdown" => await RunConvertAsync(rest, toBbCode: false),
                 "upload" => await RunUploadCommandAsync(rest),
+                "status" => await RunStatusCommandAsync(rest),
                 "info" => await RunInfoCommandAsync(rest),
                 _ => throw new CliException($"Unknown command: {args[0]}")
             };
@@ -274,6 +275,55 @@ internal static class CliEntryPoint
         return await CliUploadRunner.RunUploadAsync(options);
     }
 
+    private static async Task<int> RunStatusCommandAsync(string[] args)
+    {
+        var options = new StatusCommandOptions();
+
+        try
+        {
+            for (var i = 0; i < args.Length; i++)
+            {
+                var arg = args[i];
+                if (IsHelp(arg))
+                {
+                    WriteHelp(Console.Out);
+                    return 0;
+                }
+
+                switch (arg)
+                {
+                    case "-w":
+                    case "--workspace":
+                        options.WorkspaceDirectory = ReadValue(args, ref i, arg);
+                        break;
+                    case "--mod-dir":
+                        options.ModDirectory = ReadValue(args, ref i, arg);
+                        break;
+                    case "--content":
+                        options.ContentDirectory = ReadValue(args, ref i, arg);
+                        break;
+                    case "-i":
+                    case "--id":
+                    case "--item-id":
+                        options.ItemId = ParseItemId(ReadValue(args, ref i, arg), arg);
+                        break;
+                    default:
+                        throw new CliException($"Unexpected argument for status: {arg}");
+                }
+            }
+        }
+        catch (CliException ex)
+        {
+            // Keep exit code 1 for CLI/argument errors so exit code 2 unambiguously means Waiting.
+            Console.Error.WriteLine(ex.Message);
+            Console.Error.WriteLine();
+            WriteHelp(Console.Error);
+            return 1;
+        }
+
+        return await CliStatusRunner.RunStatusAsync(options);
+    }
+
     private static async Task<int> RunInfoCommandAsync(string[] args)
     {
         ulong? itemId = null;
@@ -404,6 +454,7 @@ internal static class CliEntryPoint
         writer.WriteLine("  STS2-WorkshopUploader.Cli md2bb [input.md] [-o output.txt] [conversion options]");
         writer.WriteLine("  STS2-WorkshopUploader.Cli bb2md [input.txt] [-o output.md] [--html-bridge true|false]");
         writer.WriteLine("  STS2-WorkshopUploader.Cli upload (-w <workspace> | --content <dir> | --mod-dir <dir>) [options]");
+        writer.WriteLine("  STS2-WorkshopUploader.Cli status (-w <workspace> | --mod-dir <dir> | --content <dir>) [-i <item-id>]");
         writer.WriteLine("  STS2-WorkshopUploader.Cli info -i <item-id> [--language <lang>]");
         writer.WriteLine();
         writer.WriteLine("Conversion options (matching STS2 Workshop Uploader defaults):");
@@ -425,6 +476,9 @@ internal static class CliEntryPoint
         writer.WriteLine("  --change-note-format auto|markdown|bbcode");
         writer.WriteLine("  --max-change-note-bytes <N>         Default: 6000 (0 disables truncation)");
         writer.WriteLine("  --dry-run                           Validate and print converted payload without touching Steam");
+        writer.WriteLine();
+        writer.WriteLine("Status exit codes (compatible with megacrit/sts2-mod-uploader):");
+        writer.WriteLine("  0 = Approved, 1 = Error, 2 = Waiting, 3 = Not approved, 4 = Not seen, 5 = Unreadable / unreachable");
     }
 }
 

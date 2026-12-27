@@ -103,7 +103,8 @@ On Windows, run the native launcher directly:
 ```powershell
 cli\STS2-WorkshopUploader.Cli.exe md2bb input.md --strip-leading-heading English --max-utf8-bytes 6000
 cli\STS2-WorkshopUploader.Cli.exe bb2md input.txt
-cli\STS2-WorkshopUploader.Cli.exe upload (-w <workspace> | --content <dir> | --mod-dir <dir>) [-i <item-id>] [--dry-run]
+cli\STS2-WorkshopUploader.Cli.exe upload (-w <workspace> | --content <dir> | --mod-dir <dir>) [-i <item-id>] [--full] [--dry-run]
+cli\STS2-WorkshopUploader.Cli.exe status (-w <workspace> | --mod-dir <dir> | --content <dir>) [-i <item-id>]
 cli\STS2-WorkshopUploader.Cli.exe info -i <item-id>
 ```
 
@@ -114,8 +115,33 @@ Windows `.exe` host), invoke the portable `.dll` directly via `dotnet`:
 dotnet cli/STS2-WorkshopUploader.Cli.dll md2bb input.md --strip-leading-heading English --max-utf8-bytes 6000
 dotnet cli/STS2-WorkshopUploader.Cli.dll bb2md input.txt
 dotnet cli/STS2-WorkshopUploader.Cli.dll upload --mod-dir /path/to/mod --dry-run
+dotnet cli/STS2-WorkshopUploader.Cli.dll status -w /path/to/workspace
 dotnet cli/STS2-WorkshopUploader.Cli.dll info -i <item-id>
 ```
+
+### Upload Modes & Metadata Compatibility
+
+- Updating an existing Workshop item defaults to `ContentOnly` mode (uploads content and change note without modifying
+  store listing metadata). Pass `--full` to also update title, description, localized titles/descriptions, preview,
+  tags, visibility, and dependencies, or `--metadata-only` to update metadata without uploading content.
+- Creating a new item (`--create` when no item ID exists) defaults to `Full` mode and sets `visibility` to `private`
+  unless explicitly specified.
+- When updating an existing item with `--full` or `--metadata-only`, omitting `visibility`, `tags`, or `dependencies`
+  in `workshop.json` (or `.sts2-workshop-uploader/workshop.workshop`) leaves the Workshop item's existing remote values
+  unchanged (`--dry-run` shows `<unchanged>`).
+
+### Checking Workshop Review Status (`status`)
+
+The `status` command queries MegaCrit's Workshop review service without requiring Steam to be running, matching the
+official `megacrit/sts2-mod-uploader` CLI behavior:
+
+- After a content upload in `-w <workspace>` mode, the CLI records the uploaded content hash in `uploaded_content.txt`
+  (and in `.sts2-workshop-uploader/state.workshop` for `--mod-dir`).
+- `status` prefers the recorded hash and falls back to hashing `content/` (or the included mod files) when no recorded
+  hash is present.
+- Exit codes match the official uploader: `0` Approved, `1` local/argument error, `2` Waiting, `3` Not approved,
+  `4` Not seen yet, `5` Unreadable or service unreachable.
+- Set `STS2_MOD_REVIEW_URL` to override the default review service (`https://modstatus.megacrit.com`, HTTPS only).
 
 The CLI automatically locates `../STS2-WorkshopUploader.dll` and the game's `Steamworks.NET.dll` / native Steam library
 across local `mods/`, Steam Workshop (`steamapps/workshop/content/2868840/...`), Steam `libraryfolders.vdf` libraries,

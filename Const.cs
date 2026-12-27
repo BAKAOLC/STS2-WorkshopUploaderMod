@@ -3,6 +3,6 @@ namespace STS2WorkshopUploader;
 internal static class Const
 {
     public const string ModId = "STS2-WorkshopUploader";
-    public const string Version = "0.2.2";
+    public const string Version = "0.2.3";
     public const uint Sts2SteamAppId = 2868840;
 }
